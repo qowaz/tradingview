@@ -71,7 +71,7 @@ int   confirmN   = input.int(2, "Confirmation bars", minval=1, maxval=10, group=
 float creditAlrt = input.float(35.0, "Credit-stress alert level", minval=5.0, maxval=60.0, step=1.0, group=GRP_REG, tooltip="Alert when the credit pillar score closes below this level.")
 
 string theme        = input.string("Dark", "Color theme", options=["Dark", "Light"], group=GRP_VIS)
-string hudPosIn     = input.string("Top left", "Panel position", options=["Top right", "Top left", "Bottom right", "Bottom left", "Middle right"], group=GRP_VIS)
+string hudPosIn     = input.string("Bottom right", "Panel position", options=["Top right", "Top left", "Bottom right", "Bottom left", "Middle right"], group=GRP_VIS)
 string hudMode      = input.string("Compact", "HUD Mode", options=["Compact", "Full"], group=GRP_VIS)
 bool   showHud      = input.bool(true, "Show info panel", group=GRP_VIS)
 bool   showBands    = input.bool(true, "Shade regime bands", group=GRP_VIS)
@@ -252,19 +252,22 @@ float xlyLag    = htfDaily ? xlyLagConf : xlyLagSame
 float xlpPx     = htfDaily ? xlpConf : xlpSame
 float xlpLag    = htfDaily ? xlpLagConf : xlpLagSame
 float pxD       = isDaily ? close : (htfDaily ? pxConf : pxSame)
-float smaD      = isDaily ? ta.sma(close, smaLen) : (htfDaily ? smaConf : smaSame)
+float smaChart  = ta.sma(close, smaLen)
+float smaD      = isDaily ? smaChart : (htfDaily ? smaConf : smaSame)
 
 float chartVol = ta.stdev(math.log(close / close[1]), rocLen, false) * math.sqrt(252.0)
 float chartRet = not na(close[rocLen]) and close[rocLen] != 0.0 ? close / close[rocLen] - 1.0 : na
 float chartVa  = isDaily ? (not na(chartVol) and chartVol > 0.0 and not na(chartRet) ? chartRet / chartVol : na) : (htfDaily ? vaConf : vaSame)
-float chartVaPct = isDaily ? ta.percentrank(chartVa, pctLen) : (htfDaily ? vaPctConf : vaPctSame)
+float chartVaPctChart = ta.percentrank(chartVa, pctLen)
+float chartVaPct = isDaily ? chartVaPctChart : (htfDaily ? vaPctConf : vaPctSame)
 
 // ---- Pillar scores (0-100, higher = more risk-on) --------------------------
 float hyRatio    = f_px(hygPx, iefPx)
 float hyRatioLag = f_px(hygLag, iefLag)
 float hyRatioMom = f_mom(hyRatio, hyRatioLag)
 float hyMomPctD  = htfDaily ? hyMomPctConf : hyMomPctSame
-float hyRatioPct = isDaily ? ta.percentrank(hyRatioMom, pctLen) : nz(hyMomPctD, ta.percentrank(hyRatioMom, pctLen))
+float hyRatioPctChart = ta.percentrank(hyRatioMom, pctLen)
+float hyRatioPct = isDaily ? hyRatioPctChart : nz(hyMomPctD, hyRatioPctChart)
 
 float oasLvlScore = f_invPct(hyOasPct)
 float oasRocScore = f_invPct(hyRocPct)
@@ -281,7 +284,8 @@ float curveSpr     = na(y10) or na(y02) ? na : y10 - y02
 float curveLag     = na(y10Lag) or na(y02Lag) ? na : y10Lag - y02Lag
 float curveChg     = na(curveSpr) or na(curveLag) ? na : curveSpr - curveLag
 float crvMomPctD   = htfDaily ? crvMomPctConf : crvMomPctSame
-float curveMomPct  = isDaily ? ta.percentrank(curveChg, pctLen) : nz(crvMomPctD, ta.percentrank(curveChg, pctLen))
+float curveMomPctChart = ta.percentrank(curveChg, pctLen)
+float curveMomPct  = isDaily ? curveMomPctChart : nz(crvMomPctD, curveMomPctChart)
 float curveLvlSc   = f_curveLvl(curveSpr)
 float ratesScore   = f_blend3(realMomScore, 0.50, curveLvlSc, 0.30, curveMomPct, 0.20)
 
@@ -289,7 +293,8 @@ float rotRatio    = f_px(xlyPx, xlpPx)
 float rotRatioLag = f_px(xlyLag, xlpLag)
 float rotMom      = f_mom(rotRatio, rotRatioLag)
 float rotMomPctD  = htfDaily ? rotMomPctConf : rotMomPctSame
-float rotPct      = isDaily ? ta.percentrank(rotMom, pctLen) : nz(rotMomPctD, ta.percentrank(rotMom, pctLen))
+float rotPctChart = ta.percentrank(rotMom, pctLen)
+float rotPct      = isDaily ? rotPctChart : nz(rotMomPctD, rotPctChart)
 float trendScore  = chartVaPct
 float smaScore    = na(pxD) or na(smaD) ? na : pxD >= smaD ? 70.0 : 30.0
 float assetScore  = f_blend2(trendScore, 0.70, smaScore, 0.30)
@@ -320,7 +325,8 @@ if not na(rotScore)
     scoreNum += rotScore * nRot
     scoreDen += nRot
 float rawScore = scoreDen > 0.0 ? f_clamp(scoreNum / scoreDen, 0.0, 100.0) : na
-float score    = na(rawScore) ? na : smoothLen <= 1 ? rawScore : ta.ema(rawScore, smoothLen)
+float emaScore = ta.ema(rawScore, math.max(1, smoothLen))
+float score    = na(rawScore) ? na : smoothLen > 1 ? emaScore : rawScore
 float onExit   = math.max(defTh + 1.0, math.min(onExitTh, onTh - 1.0))
 
 // ---- Regime with hysteresis and confirmation -------------------------------
@@ -464,7 +470,7 @@ var table hudTL = table.new(position.top_left, 2, 12, bgcolor=cPanel, border_col
 var table hudBR = table.new(position.bottom_right, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
 var table hudBL = table.new(position.bottom_left, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
 var table hudMR = table.new(position.middle_right, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
-table hud = hudPosIn == "Top right" ? hudTR : hudPosIn == "Bottom right" ? hudBR : hudPosIn == "Bottom left" ? hudBL : hudPosIn == "Middle right" ? hudMR : hudTL
+table hud = hudPosIn == "Top right" ? hudTR : hudPosIn == "Top left" ? hudTL : hudPosIn == "Bottom left" ? hudBL : hudPosIn == "Middle right" ? hudMR : hudBR
 
 f_cell(table t, int col, int row, string txt, color tc, color bg, string halign) =>
     table.cell(t, col, row, txt, text_color=tc, bgcolor=bg, text_halign=halign, text_size=size.tiny)
@@ -472,7 +478,7 @@ f_cell(table t, int col, int row, string txt, color tc, color bg, string halign)
 f_hdrText() =>
     string txt = "● " + f_regText(regime)
     if regime >= 0 and pendBars > 0 and pendSt >= 0 and pendSt != regime
-        txt := f_regText(regime) + " · → " + f_regShort(pendSt) + " " + str.tostring(pendBars) + "/" + str.tostring(confirmN)
+        txt := "● " + f_regText(regime) + " · → " + f_regShort(pendSt) + " " + str.tostring(pendBars) + "/" + str.tostring(confirmN)
     txt
 
 if barstate.islast

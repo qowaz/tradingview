@@ -88,7 +88,7 @@ Designed for the daily chart. Weekly charts are supported: pillar features stay 
 
 ### How to read the pane
 
-The line is the smoothed composite score. Dashed lines mark the Risk-On enter level and the Risk-Off threshold. A dotted line marks the Risk-On exit level. Optional bands and a light background tint follow the active regime. The panel defaults to the top-left corner in Compact mode: regime, score, four pillars, suggested exposure, and one combined line for max drawdown, return, and time spent in each state. Full mode restores the separate drawdown-shield rows. Panel position and HUD mode are inputs.
+The line is the smoothed composite score. Dashed lines mark the Risk-On enter level and the Risk-Off threshold. A dotted line marks the Risk-On exit level. Optional bands and a light background tint follow the active regime. The panel defaults to the bottom-right corner in Compact mode: regime, score, four pillars, suggested exposure, and one combined line for max drawdown, return, and time spent in each state. Full mode restores the separate drawdown-shield rows. Panel position and HUD mode are inputs.
 
 Alerts are available for Risk-On, Defensive, Risk-Off, VIX backwardation, and credit-pillar stress. All alerts require a confirmed daily or weekly bar.
 
@@ -112,7 +112,7 @@ Use this layout for the publication screenshot.
 | Chart type | Candles |
 | Theme | Dark chart, indicator Color theme = Dark |
 | Indicator pane | Lower pane, roughly 35–40% of the window height so the 0–100 score, threshold lines, and the panel are readable. |
-| Panel | Default top-left, HUD Mode = Compact, Show info panel on |
+| Panel | Default bottom-right, HUD Mode = Compact, Show info panel on |
 | Bands / tint / labels | On |
 | Weights and thresholds | Defaults (35 / 25 / 20 / 20, EMA 5, Risk-On enter 60, Risk-On exit 52, Risk-Off 35, Risk-Off hysteresis 3, confirmation 2, badge spacing 12) |
 | Metrics start | Default 2008-01-01, or the first bar where the composite is available |
@@ -121,7 +121,7 @@ Screenshot checklist:
 
 - Price chart visible above the pane, with at least one Risk-Off episode in view.
 - Composite score, Risk-On enter / exit lines, Risk-Off threshold, and one or more compact regime-change pills visible.
-- Panel on the top left in Compact mode, showing regime, score, all four pillars, suggested exposure, and the combined drawdown / return / time-in-state line. The latest bars on the right of the pane should stay uncovered.
+- Panel on the bottom right in Compact mode, showing regime, score, all four pillars, suggested exposure, and the combined drawdown / return / time-in-state line. The panel should clear the top-left pane title and the bottom-left TradingView mark.
 - No other indicators on the chart.
 - No account-identifying drawings or watchlist panels in the crop.
 
@@ -139,7 +139,7 @@ Optional second shot: same symbol on 1W, to show the weekly note in the panel fo
 - Risk-On / Defensive / Risk-Off classification with asymmetric Risk-On hysteresis (enter 60, exit 52), a Risk-Off hysteresis band, and confirmation bars.
 - Suggested equity exposure 100% / 50% / 0%.
 - Live buy-and-hold vs regime-filtered max drawdown, return, and regime time-share on the chart symbol.
-- Dark / Light Pro-HUD, default Compact mode at top left, pending-confirmation cue in the header, compact ON / DEF / OFF pills, and confirmed-bar transition markers.
+- Dark / Light Pro-HUD, default Compact mode at bottom right, pending-confirmation cue in the header, compact ON / DEF / OFF pills, and confirmed-bar transition markers.
 - Alerts: Risk-On, Defensive, Risk-Off, VIX Backwardation, Credit Stress.
 - Non-repainting daily requests, confirmed-bar signals, and a warning banner on unsupported timeframes.
 
@@ -153,7 +153,7 @@ Optional second shot: same symbol on 1W, to show the weekly note in the panel fo
 - [ ] Switch to 1W and confirm the weekly footer note and that the script still runs.
 - [ ] Switch to 60 or 15 and confirm the warning banner appears and the script does not stop.
 - [ ] Confirm compact ON / DEF / OFF pills appear only on confirmed regime changes, with a marker on every change and no overlapping pills.
-- [ ] Confirm the default panel sits top-left in Compact mode and does not cover the latest bars.
+- [ ] Confirm the default panel sits bottom-right in Compact mode, clears the pane title, and keeps a ● status dot in the header for every regime.
 - [ ] If a transition is pending, confirm the header shows the current regime and the confirmation count.
 - [ ] Create each of the five alert conditions on a daily chart and confirm they are selectable.
 - [ ] Toggle Light theme and confirm panel contrast.

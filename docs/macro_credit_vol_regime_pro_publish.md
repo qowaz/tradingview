@@ -14,7 +14,7 @@ Macro Credit & Volatility Regime Engine
 
 ## Short Summary
 
-Lower-pane 0–100 risk-on regime score from four macro pillars: high-yield credit, VIX term structure, real rates and the 2s10s curve, and defensive rotation plus the chart asset’s own trend. Maps to Risk-On / Defensive / Risk-Off with hysteresis, confirmation bars, and a live drawdown-shield comparison on the chart symbol.
+Lower-pane 0–100 risk-on regime score from four macro pillars: high-yield credit, VIX term structure, real rates and the 2s10s curve, and defensive rotation plus the chart asset’s own trend. Maps to Risk-On / Defensive / Risk-Off with EMA smoothing, hysteresis, confirmation bars, and a live drawdown-shield comparison on the chart symbol.
 
 ---
 
@@ -42,17 +42,21 @@ Each pillar is scaled so that 100 is the most risk-on reading and 0 is the most 
 
 Most level and momentum inputs are converted with a rolling percentile rank (default 252 daily bars) so the score adapts as the historical range of each series changes. The VIX term-structure map uses the fixed 0.92 / 1.00 breakpoints above. The curve-level map is a simple linear scale around a flat 2s10s slope.
 
+The blended composite is then passed through a light EMA (default length 5). Regime classification, labels, and the panel score use that smoothed series. The raw composite remains available in the data window.
+
 ### Regime states
 
 Default thresholds:
 
-- Risk-On: score at or above 60. Suggested equity exposure 100%.
-- Defensive: score from 35 up to 60. Suggested equity exposure 50%.
-- Risk-Off: score below 35. Suggested equity exposure 0%.
+- Risk-On: enter when the smoothed score is at or above 60. Stay Risk-On until the score closes below 52. Suggested equity exposure 100%.
+- Defensive: the band between the Risk-On exit and the Risk-Off threshold. Suggested equity exposure 50%.
+- Risk-Off: score below 35. Leave Risk-Off only after the score clears 35 by the Risk-Off hysteresis band (default 3 points). Suggested equity exposure 0%.
 
-Two filters reduce threshold chatter. A hysteresis band (default 3 points) requires the score to clear a threshold before a new state is even considered. Confirmation bars (default 2) require that candidate state to persist on consecutive confirmed bars before the regime actually changes. Both filters are inputs.
+Confirmation bars (default 2) require a candidate state to persist on consecutive confirmed bars before the regime actually changes. The enter / exit levels, Risk-Off threshold, hysteresis band, EMA length, and confirmation count are inputs.
 
-State-change labels (RISK-ON, DEFENSIVE, RISK-OFF) print only on confirmed bars, and only when the regime actually changes.
+When a transition is waiting on confirmation, the panel header shows the current regime plus the pending state and count, for example `DEFENSIVE · → ON 1/2`.
+
+State-change pills use compact labels (`ON`, `DEF`, `OFF`) and print only on confirmed regime changes. A minimum spacing input (default 12 bars) keeps consecutive pills from overlapping. Every confirmed change still prints a small marker, even when the pill is skipped for spacing.
 
 ### Drawdown shield
 
@@ -84,7 +88,7 @@ Designed for the daily chart. Weekly charts are supported: pillar features stay 
 
 ### How to read the pane
 
-The line is the composite score. Dashed lines mark the Risk-On and Risk-Off thresholds. Optional bands and a light background tint follow the active regime. The panel shows the current regime, the score, each pillar’s live reading and status, suggested equity exposure, and the drawdown-shield comparison.
+The line is the smoothed composite score. Dashed lines mark the Risk-On enter level and the Risk-Off threshold. A dotted line marks the Risk-On exit level. Optional bands and a light background tint follow the active regime. The panel defaults to the top-left corner in Compact mode: regime, score, four pillars, suggested exposure, and one combined line for max drawdown, return, and time spent in each state. Full mode restores the separate drawdown-shield rows. Panel position and HUD mode are inputs.
 
 Alerts are available for Risk-On, Defensive, Risk-Off, VIX backwardation, and credit-pillar stress. All alerts require a confirmed daily or weekly bar.
 
@@ -107,17 +111,17 @@ Use this layout for the publication screenshot.
 | Date range | About 2018-01-01 through the latest confirmed daily bar, so 2020 and 2022 both appear on the pane. |
 | Chart type | Candles |
 | Theme | Dark chart, indicator Color theme = Dark |
-| Indicator pane | Lower pane, roughly 35–40% of the window height so the 0–100 score, both threshold lines, and the panel are readable. |
-| Panel | Default top-right, Show info panel on |
+| Indicator pane | Lower pane, roughly 35–40% of the window height so the 0–100 score, threshold lines, and the panel are readable. |
+| Panel | Default top-left, HUD Mode = Compact, Show info panel on |
 | Bands / tint / labels | On |
-| Weights and thresholds | Defaults (35 / 25 / 20 / 20, Risk-On 60, Risk-Off 35, hysteresis 3, confirmation 2) |
+| Weights and thresholds | Defaults (35 / 25 / 20 / 20, EMA 5, Risk-On enter 60, Risk-On exit 52, Risk-Off 35, Risk-Off hysteresis 3, confirmation 2, badge spacing 12) |
 | Metrics start | Default 2008-01-01, or the first bar where the composite is available |
 
 Screenshot checklist:
 
 - Price chart visible above the pane, with at least one Risk-Off episode in view.
-- Composite score, both dashed thresholds, and one or more regime-change labels visible.
-- Panel showing regime, score, all four pillars, suggested exposure, and buy-and-hold vs regime-filtered max drawdown.
+- Composite score, Risk-On enter / exit lines, Risk-Off threshold, and one or more compact regime-change pills visible.
+- Panel on the top left in Compact mode, showing regime, score, all four pillars, suggested exposure, and the combined drawdown / return / time-in-state line. The latest bars on the right of the pane should stay uncovered.
 - No other indicators on the chart.
 - No account-identifying drawings or watchlist panels in the crop.
 
@@ -130,12 +134,12 @@ Optional second shot: same symbol on 1W, to show the weekly note in the panel fo
 **v1.0 — first publication**
 
 - First non-crypto flagship in this suite: macro credit, volatility term structure, real rates / curve, and defensive rotation.
-- Composite 0–100 Risk-On Regime Score with configurable, auto-normalized pillar weights.
+- Composite 0–100 Risk-On Regime Score with configurable, auto-normalized pillar weights and a default EMA length of 5.
 - Ten default external feeds, all replaceable from the inputs.
-- Risk-On / Defensive / Risk-Off classification with hysteresis and confirmation bars.
+- Risk-On / Defensive / Risk-Off classification with asymmetric Risk-On hysteresis (enter 60, exit 52), a Risk-Off hysteresis band, and confirmation bars.
 - Suggested equity exposure 100% / 50% / 0%.
 - Live buy-and-hold vs regime-filtered max drawdown, return, and regime time-share on the chart symbol.
-- Dark / Light Pro-HUD, configurable panel position, entry-only confirmed-bar labels.
+- Dark / Light Pro-HUD, default Compact mode at top left, pending-confirmation cue in the header, compact ON / DEF / OFF pills, and confirmed-bar transition markers.
 - Alerts: Risk-On, Defensive, Risk-Off, VIX Backwardation, Credit Stress.
 - Non-repainting daily requests, confirmed-bar signals, and a warning banner on unsupported timeframes.
 
@@ -148,7 +152,9 @@ Optional second shot: same symbol on 1W, to show the weekly note in the panel fo
 - [ ] Confirm the panel shows all four pillars, suggested exposure, and both max-drawdown figures after the score has warmed up.
 - [ ] Switch to 1W and confirm the weekly footer note and that the script still runs.
 - [ ] Switch to 60 or 15 and confirm the warning banner appears and the script does not stop.
-- [ ] Confirm labels appear only on confirmed regime changes, not on every bar inside a regime.
+- [ ] Confirm compact ON / DEF / OFF pills appear only on confirmed regime changes, with a marker on every change and no overlapping pills.
+- [ ] Confirm the default panel sits top-left in Compact mode and does not cover the latest bars.
+- [ ] If a transition is pending, confirm the header shows the current regime and the confirmation count.
 - [ ] Create each of the five alert conditions on a daily chart and confirm they are selectable.
 - [ ] Toggle Light theme and confirm panel contrast.
 - [ ] Change one pillar weight and confirm the score still prints (weights renormalize).

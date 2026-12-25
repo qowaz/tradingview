@@ -14,10 +14,10 @@ indicator("Macro Credit & Volatility Regime Engine", shorttitle="Macro Regime", 
 //   3. Real rates & curve  10Y TIPS real-yield momentum + 10Y-2Y slope
 //   4. Rotation & trend    XLY/XLP relative momentum + chart asset vol-adjusted trend
 //
-// Regime states (hysteresis + confirmation bars):
-//   Risk-On    score >= 60   suggested equity exposure 100%
-//   Defensive  35-60         suggested equity exposure  50%
-//   Risk-Off   score <  35   suggested equity exposure   0%
+// Regime states (EMA score, hysteresis + confirmation bars):
+//   Risk-On    enter >= 60, leave < 52    suggested equity exposure 100%
+//   Defensive  between the Risk-On exit and the Risk-Off threshold
+//   Risk-Off   score <  35                suggested equity exposure   0%
 //
 // Non-repainting data:
 //   Every request.security() call uses barmerge.lookahead_off and barmerge.gaps_off.
@@ -58,22 +58,26 @@ float wVolIn    = input.float(25.0, "Volatility term structure", minval=0.0, max
 float wRatesIn  = input.float(20.0, "Real rates & curve", minval=0.0, maxval=100.0, step=1.0, group=GRP_WGT)
 float wRotIn    = input.float(20.0, "Defensive rotation & trend", minval=0.0, maxval=100.0, step=1.0, group=GRP_WGT)
 
-int rocLen = input.int(20, "Rate-of-change length (daily bars)", minval=2, maxval=120, group=GRP_CALC)
-int pctLen = input.int(252, "Percentile lookback (daily bars)", minval=40, maxval=1260, group=GRP_CALC)
-int smaLen = input.int(50, "Chart trend SMA (daily bars)", minval=5, maxval=400, group=GRP_CALC)
+int rocLen    = input.int(20, "Rate-of-change length (daily bars)", minval=2, maxval=120, group=GRP_CALC)
+int pctLen    = input.int(252, "Percentile lookback (daily bars)", minval=40, maxval=1260, group=GRP_CALC)
+int smaLen    = input.int(50, "Chart trend SMA (daily bars)", minval=5, maxval=400, group=GRP_CALC)
+int smoothLen = input.int(5, "Composite score EMA length", minval=1, maxval=50, group=GRP_CALC, tooltip="Light EMA on the 0-100 composite. 1 leaves the raw score unsmoothed. Regime classification uses the smoothed score.")
 
-float onTh       = input.float(60.0, "Risk-On threshold", minval=50.0, maxval=90.0, step=1.0, group=GRP_REG)
+float onTh       = input.float(60.0, "Risk-On enter threshold", minval=50.0, maxval=90.0, step=1.0, group=GRP_REG)
+float onExitTh   = input.float(52.0, "Risk-On exit threshold", minval=40.0, maxval=80.0, step=1.0, group=GRP_REG, tooltip="Stay Risk-On until the smoothed score closes below this level. Default 52 keeps bull-market chop from flipping back to Defensive.")
 float defTh      = input.float(35.0, "Risk-Off threshold", minval=5.0, maxval=49.0, step=1.0, group=GRP_REG)
-float hystBand   = input.float(3.0, "Hysteresis band (score points)", minval=0.0, maxval=15.0, step=0.5, group=GRP_REG, tooltip="A new state must clear the threshold by this many points before the engine will consider a switch. Reduces threshold chatter.")
+float hystBand   = input.float(3.0, "Risk-Off hysteresis band (score points)", minval=0.0, maxval=15.0, step=0.5, group=GRP_REG, tooltip="Leave Risk-Off only after the score clears the Risk-Off threshold by this many points.")
 int   confirmN   = input.int(2, "Confirmation bars", minval=1, maxval=10, group=GRP_REG, tooltip="Confirmed daily/weekly bars the candidate state must persist before the regime changes.")
 float creditAlrt = input.float(35.0, "Credit-stress alert level", minval=5.0, maxval=60.0, step=1.0, group=GRP_REG, tooltip="Alert when the credit pillar score closes below this level.")
 
-string theme      = input.string("Dark", "Color theme", options=["Dark", "Light"], group=GRP_VIS)
-string hudPosIn   = input.string("Top right", "Panel position", options=["Top right", "Top left", "Bottom right", "Bottom left", "Middle right"], group=GRP_VIS)
-bool   showHud    = input.bool(true, "Show info panel", group=GRP_VIS)
-bool   showBands  = input.bool(true, "Shade regime bands", group=GRP_VIS)
-bool   showBg     = input.bool(true, "Subtle background tint by regime", group=GRP_VIS)
-bool   showLabels = input.bool(true, "Show regime change labels (confirmed bars)", group=GRP_VIS)
+string theme        = input.string("Dark", "Color theme", options=["Dark", "Light"], group=GRP_VIS)
+string hudPosIn     = input.string("Top left", "Panel position", options=["Top right", "Top left", "Bottom right", "Bottom left", "Middle right"], group=GRP_VIS)
+string hudMode      = input.string("Compact", "HUD Mode", options=["Compact", "Full"], group=GRP_VIS)
+bool   showHud      = input.bool(true, "Show info panel", group=GRP_VIS)
+bool   showBands    = input.bool(true, "Shade regime bands", group=GRP_VIS)
+bool   showBg       = input.bool(true, "Subtle background tint by regime", group=GRP_VIS)
+bool   showLabels   = input.bool(true, "Show regime change labels (confirmed bars)", group=GRP_VIS)
+int    minBadgeBars = input.int(12, "Minimum bars between badges", minval=1, maxval=80, group=GRP_VIS, tooltip="Consecutive ON / DEF / OFF pills are spaced at least this many bars apart. Confirmed regime changes still print a small marker.")
 
 bool  showDd     = input.bool(true, "Show drawdown-shield metrics", group=GRP_DD)
 int   ddStartTim = input.time(timestamp("01 Jan 2008 00:00 +0000"), "Metrics start", group=GRP_DD, tooltip="Buy & hold and regime-filtered equity curves start on the first confirmed daily/weekly bar on or after this date, once the composite score is available.")
@@ -157,6 +161,9 @@ f_pctTxt(float x) =>
 
 f_regText(int g) =>
     g == 2 ? "RISK-ON" : g == 1 ? "DEFENSIVE" : g == 0 ? "RISK-OFF" : "WARMING UP"
+
+f_regShort(int g) =>
+    g == 2 ? "ON" : g == 1 ? "DEF" : g == 0 ? "OFF" : "?"
 
 f_regColor(int g) =>
     g == 2 ? cUp : g == 1 ? cWarn : g == 0 ? cDown : cMuted
@@ -312,7 +319,9 @@ if not na(ratesScore)
 if not na(rotScore)
     scoreNum += rotScore * nRot
     scoreDen += nRot
-float score = scoreDen > 0.0 ? f_clamp(scoreNum / scoreDen, 0.0, 100.0) : na
+float rawScore = scoreDen > 0.0 ? f_clamp(scoreNum / scoreDen, 0.0, 100.0) : na
+float score    = na(rawScore) ? na : smoothLen <= 1 ? rawScore : ta.ema(rawScore, smoothLen)
+float onExit   = math.max(defTh + 1.0, math.min(onExitTh, onTh - 1.0))
 
 // ---- Regime with hysteresis and confirmation -------------------------------
 f_rawState(float sc) =>
@@ -323,9 +332,9 @@ f_hystCandidate(int cur, float sc) =>
     if cur < 0
         cand := f_rawState(sc)
     else if cur == 2
-        cand := sc < defTh ? 0 : sc < onTh - hystBand ? 1 : 2
+        cand := sc < defTh ? 0 : sc < onExit ? 1 : 2
     else if cur == 1
-        cand := sc >= onTh + hystBand ? 2 : sc < defTh - hystBand ? 0 : 1
+        cand := sc >= onTh ? 2 : sc < defTh ? 0 : 1
     else
         cand := sc >= onTh ? 2 : sc >= defTh + hystBand ? 1 : 0
     cand
@@ -409,12 +418,14 @@ float offShare = nBars > 0 ? nOff / nBars * 100.0 : na
 
 // ---- Plots -----------------------------------------------------------------
 pScore = plot(score, "Regime score", color=regimeCol, linewidth=2)
-hline(onTh, "Risk-On threshold", color=color.new(cUp, 20), linestyle=hline.style_dashed)
+plot(rawScore, "Raw composite score", display=display.data_window)
+hline(onTh, "Risk-On enter", color=color.new(cUp, 20), linestyle=hline.style_dashed)
+hline(onExitTh, "Risk-On exit", color=color.new(cUp, 55), linestyle=hline.style_dotted)
 hline(defTh, "Risk-Off threshold", color=color.new(cDown, 20), linestyle=hline.style_dashed)
 hline(50, "Mid", color=color.new(cNeutral, 70), linestyle=hline.style_dotted)
 
 pTop = plot(100.0, "Top anchor", display=display.none, editable=false)
-pOn  = plot(onTh, "Risk-On anchor", display=display.none, editable=false)
+pOn  = plot(onExit, "Risk-On exit anchor", display=display.none, editable=false)
 pDef = plot(defTh, "Defensive anchor", display=display.none, editable=false)
 pBot = plot(0.0, "Bottom anchor", display=display.none, editable=false)
 fill(pTop, pOn, color=showBands ? color.new(cUp, 92) : na, title="Risk-On band")
@@ -437,10 +448,15 @@ plot(exposure * 100.0, "Suggested equity exposure %", display=display.data_windo
 plot(bhMdd * 100.0, "Buy & hold max drawdown %", display=display.data_window)
 plot(rgMdd * 100.0, "Regime-filtered max drawdown %", display=display.data_window)
 
-// ---- Regime change labels (confirmed bars only) ----------------------------
-bool regChg = showLabels and tfSignal and barstate.isconfirmed and regime >= 0 and prevReg >= 0 and regime != prevReg
-if regChg
-    label.new(bar_index, score, f_regText(regime), xloc=xloc.bar_index, yloc=yloc.price, color=color.new(regimeCol, 12), style=regime == 0 ? label.style_label_down : label.style_label_up, textcolor=color.white, size=size.tiny, tooltip=f_regText(regime) + " | Score " + f_num(score, "#0.0") + " | Exposure " + f_num(f_expPct(regime), "#0") + "%")
+// ---- Regime change markers and compact badges (confirmed bars only) --------
+bool regChg = tfSignal and barstate.isconfirmed and regime >= 0 and prevReg >= 0 and regime != prevReg
+plotshape(showLabels and regChg ? score : na, title="Regime change marker", style=shape.circle, location=location.absolute, color=regimeCol, size=size.tiny)
+
+var int lastBadgeBar = na
+bool badgeOk = na(lastBadgeBar) or bar_index - lastBadgeBar >= minBadgeBars
+if showLabels and regChg and badgeOk
+    lastBadgeBar := bar_index
+    label.new(bar_index, score, f_regShort(regime), xloc=xloc.bar_index, yloc=yloc.price, color=color.new(regimeCol, 12), style=regime == 0 ? label.style_label_down : label.style_label_up, textcolor=color.white, size=size.tiny, tooltip=f_regText(regime) + " | Score " + f_num(score, "#0.0") + " | Exposure " + f_num(f_expPct(regime), "#0") + "%")
 
 // ---- Info panel ------------------------------------------------------------
 var table hudTR = table.new(position.top_right, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
@@ -448,10 +464,16 @@ var table hudTL = table.new(position.top_left, 2, 12, bgcolor=cPanel, border_col
 var table hudBR = table.new(position.bottom_right, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
 var table hudBL = table.new(position.bottom_left, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
 var table hudMR = table.new(position.middle_right, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
-table hud = hudPosIn == "Top left" ? hudTL : hudPosIn == "Bottom right" ? hudBR : hudPosIn == "Bottom left" ? hudBL : hudPosIn == "Middle right" ? hudMR : hudTR
+table hud = hudPosIn == "Top right" ? hudTR : hudPosIn == "Bottom right" ? hudBR : hudPosIn == "Bottom left" ? hudBL : hudPosIn == "Middle right" ? hudMR : hudTL
 
 f_cell(table t, int col, int row, string txt, color tc, color bg, string halign) =>
     table.cell(t, col, row, txt, text_color=tc, bgcolor=bg, text_halign=halign, text_size=size.tiny)
+
+f_hdrText() =>
+    string txt = "● " + f_regText(regime)
+    if regime >= 0 and pendBars > 0 and pendSt >= 0 and pendSt != regime
+        txt := f_regText(regime) + " · → " + f_regShort(pendSt) + " " + str.tostring(pendBars) + "/" + str.tostring(confirmN)
+    txt
 
 if barstate.islast
     table.clear(hud, 0, 0, 1, 11)
@@ -463,7 +485,7 @@ if barstate.islast
         else if regime < 0
             f_cell(hud, 1, r, "● WARMING UP", cMuted, cPanelAlt, text.align_right)
         else
-            f_cell(hud, 1, r, "● " + f_regText(regime), color.white, regimeCol, text.align_right)
+            f_cell(hud, 1, r, f_hdrText(), color.white, regimeCol, text.align_right)
         r += 1
 
         if not tfOk
@@ -471,7 +493,7 @@ if barstate.islast
             table.merge_cells(hud, 0, r, 1, r)
             r += 1
 
-        f_cell(hud, 0, r, "Composite score (0-100)", cMuted, cPanel, text.align_left)
+        f_cell(hud, 0, r, smoothLen <= 1 ? "Composite score (0-100)" : "Composite score (EMA " + str.tostring(smoothLen) + ")", cMuted, cPanel, text.align_left)
         f_cell(hud, 1, r, f_num(score, "#0.0"), f_pillarCol(score), cPanel, text.align_right)
         r += 1
 
@@ -501,15 +523,21 @@ if barstate.islast
 
         if showDd
             bool haveDd = not na(bhEq) and not na(rgEq)
-            f_cell(hud, 0, r, "Max DD: buy & hold / regime", cMuted, cPanel, text.align_left)
-            f_cell(hud, 1, r, haveDd ? str.tostring(bhMdd * 100.0, "#0.0") + "% / " + str.tostring(rgMdd * 100.0, "#0.0") + "%" : "n/a", cText, cPanel, text.align_right)
-            r += 1
-            f_cell(hud, 0, r, "Return: buy & hold / regime", cMuted, cPanel, text.align_left)
-            f_cell(hud, 1, r, haveDd ? str.tostring(bhRet * 100.0, "+#0.0;-#0.0") + "% / " + str.tostring(rgRet * 100.0, "+#0.0;-#0.0") + "%" : "n/a", cText, cPanel, text.align_right)
-            r += 1
-            f_cell(hud, 0, r, "Time in On / Def / Off", cMuted, cPanel, text.align_left)
-            f_cell(hud, 1, r, haveDd ? str.tostring(onShare, "#0") + "% / " + str.tostring(defShare, "#0") + "% / " + str.tostring(offShare, "#0") + "%" : "n/a", cText, cPanel, text.align_right)
-            r += 1
+            if hudMode == "Compact"
+                string ddTxt = haveDd ? "DD " + str.tostring(bhMdd * 100.0, "#0.0") + "/" + str.tostring(rgMdd * 100.0, "#0.0") + "%  Ret " + str.tostring(bhRet * 100.0, "+#0;-#0") + "/" + str.tostring(rgRet * 100.0, "+#0;-#0") + "%  " + str.tostring(onShare, "#0") + "/" + str.tostring(defShare, "#0") + "/" + str.tostring(offShare, "#0") : "n/a"
+                table.cell(hud, 0, r, ddTxt, text_color=cText, bgcolor=cPanel, text_halign=text.align_center, text_size=size.tiny)
+                table.merge_cells(hud, 0, r, 1, r)
+                r += 1
+            else
+                f_cell(hud, 0, r, "Max DD: buy & hold / regime", cMuted, cPanel, text.align_left)
+                f_cell(hud, 1, r, haveDd ? str.tostring(bhMdd * 100.0, "#0.0") + "% / " + str.tostring(rgMdd * 100.0, "#0.0") + "%" : "n/a", cText, cPanel, text.align_right)
+                r += 1
+                f_cell(hud, 0, r, "Return: buy & hold / regime", cMuted, cPanel, text.align_left)
+                f_cell(hud, 1, r, haveDd ? str.tostring(bhRet * 100.0, "+#0.0;-#0.0") + "% / " + str.tostring(rgRet * 100.0, "+#0.0;-#0.0") + "%" : "n/a", cText, cPanel, text.align_right)
+                r += 1
+                f_cell(hud, 0, r, "Time in On / Def / Off", cMuted, cPanel, text.align_left)
+                f_cell(hud, 1, r, haveDd ? str.tostring(onShare, "#0") + "% / " + str.tostring(defShare, "#0") + "% / " + str.tostring(offShare, "#0") + "%" : "n/a", cText, cPanel, text.align_right)
+                r += 1
 
         string fredNote = na(hyOas) ? "HY OAS n/a · using HYG/IEF" : "FRED OAS may lag · HYG/IEF live"
         string tfNote   = isDaily ? "Daily confirmed" : isWeekly ? "Weekly closes · daily features" : "Daily features only"

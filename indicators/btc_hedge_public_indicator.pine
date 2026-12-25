@@ -1,0 +1,280 @@
+//@version=6
+indicator("BTC Regime & Drawdown Hedge (SMA + Stretch)", shorttitle="BTC Hedge", overlay=true, max_labels_count=500, max_lines_count=50)
+
+// ============================================================================
+// Public, open-source edition of the BTC daily-close hedge rule.
+// Designed for BINANCE:BTCUSDT, 1D. On other timeframes the script does NOT stop:
+// it shows a warning in the panel and suppresses signals, labels, trigger lines and alerts.
+//
+// Rule, evaluated at each daily close (identical to the private v1 / v2 indicators):
+//   close >  SMA(len)                              -> hedge   0%   (unhedged)
+//   close <= SMA(len)                              -> hedge 100%
+//   stretch rule: close < (1 - 20%) * SMA(len)     -> hedge  50%
+//   optional vol brake (v2), only above the SMA:
+//       exposure = min(1, target vol / RV20),  hedge = 1 - exposure
+//       RV20 = sample stdev of the last 20 daily log returns * sqrt(365)
+//
+// Next-close levels, known at this close (S = sum of the last len-1 closes):
+//   next close > S / (len - 1)                          -> above the SMA
+//   next close < (1 - s) * S / (len - (1 - s))          -> stretch zone
+//
+// No request.security, no other symbols or timeframes, no future data: nothing repaints.
+// Alerts only fire on confirmed daily bars. Analysis tool only; no orders are placed.
+// ============================================================================
+
+// ---- Inputs ----------------------------------------------------------------
+string GRP_RULE  = "Rule"
+string GRP_BRAKE = "Volatility brake (v2, optional)"
+string GRP_SIZE  = "Position Sizing"
+string GRP_VIS   = "Visual Style"
+string GRP_SIM   = "Simulation (Spot vs. Hedged)"
+
+smaLen     = input.int(50, "SMA length (days)", minval=2, group=GRP_RULE)
+hedgePct   = input.float(100.0, "Hedge size when close <= SMA (%)", minval=0.0, maxval=100.0, step=5.0, group=GRP_RULE)
+useStretch = input.bool(true, "Stretch rule: smaller hedge when far below SMA", group=GRP_RULE)
+stretchPct = input.float(20.0, "Stretch threshold (% below SMA)", minval=1.0, maxval=60.0, step=1.0, group=GRP_RULE)
+stretchHdg = input.float(50.0, "Hedge size in stretch zone (%)", minval=0.0, maxval=100.0, step=5.0, group=GRP_RULE)
+
+useBrake   = input.bool(false, "Enable volatility brake above SMA (v2)", group=GRP_BRAKE, tooltip="Off (default): simple 0% / 50% / 100% hedge. On: above the SMA the hedge becomes 1 - min(1, target volatility / RV20).")
+tvPct      = input.float(30.0, "Target volatility (% per year)", minval=5.0, maxval=200.0, step=5.0, group=GRP_BRAKE)
+volLen     = input.int(20, "Volatility window (days)", minval=5, group=GRP_BRAKE)
+bandPct    = input.float(5.0, "Rebalance band", minval=0.0, maxval=50.0, step=0.5, group=GRP_BRAKE, tooltip="Signal band: the volatility-brake hedge is treated as adjusted when its target moves more than this many hedge percentage points. Simulation band: the short is resized when it drifts more than this percent of equity away from target.")
+
+posBtc     = input.float(1.0, "Your spot BTC (short size shown in the panel)", minval=0.0, group=GRP_SIZE)
+
+theme       = input.string("Dark", "Color theme", options=["Dark", "Light"], group=GRP_VIS)
+hudPosIn    = input.string("Top right", "Panel position", options=["Top right", "Top left", "Bottom right", "Bottom left", "Middle right"], group=GRP_VIS)
+showHud     = input.bool(true, "Show info panel", group=GRP_VIS)
+showBg      = input.bool(true, "Subtle background tint by hedge state", group=GRP_VIS)
+showFill    = input.bool(true, "Shade the stretch zone", group=GRP_VIS)
+showLabels  = input.bool(true, "Show regime change labels", group=GRP_VIS)
+showNext    = input.bool(true, "Show next-close trigger lines at the right edge", group=GRP_VIS)
+nextOffset  = input.int(3, "Label offset (bars to the right)", minval=1, maxval=30, group=GRP_VIS)
+
+showStats   = input.bool(true, "Show Spot vs. Hedged stats in panel", group=GRP_SIM)
+startTime   = input.time(timestamp("01 Jan 2018 00:00 +0000"), "Simulation start", group=GRP_SIM)
+costPct     = input.float(0.08, "Cost per side on the short leg (%)", minval=0.0, maxval=1.0, step=0.01, group=GRP_SIM, tooltip="0.08% = 8 bp per side (fee + slippage), as in the reference backtest.")
+
+// ---- Timeframe -------------------------------------------------------------
+bool isDaily = timeframe.isdaily
+
+// ---- Palette ---------------------------------------------------------------
+bool  isDark    = theme == "Dark"
+color cPanel    = isDark ? #0F172A : #FFFFFF
+color cPanelAlt = isDark ? #1E293B : #F1F5F9
+color cBorder   = isDark ? #334155 : #CBD5E1
+color cText     = isDark ? #E2E8F0 : #0F172A
+color cMuted    = isDark ? #94A3B8 : #475569
+color cUp       = isDark ? #10B981 : #059669
+color cDown     = isDark ? #EF4444 : #DC2626
+color cWarn     = isDark ? #F59E0B : #D97706
+color cNeutral  = isDark ? #64748B : #94A3B8
+
+// ---- Rule (daily closes) ---------------------------------------------------
+float smaV      = ta.sma(close, smaLen)
+float stretchLv = (1.0 - stretchPct / 100.0) * smaV
+float rv        = ta.stdev(math.log(close / close[1]), volLen, false) * math.sqrt(365.0)
+float brakeX    = useBrake and not na(rv) and rv > 0.0 ? math.min(1.0, (tvPct / 100.0) / rv) : 1.0
+bool  below     = not na(smaV) and close <= smaV
+bool  stretched = useStretch and not na(smaV) and close < stretchLv
+int   regime    = na(smaV) ? 0 : (not below ? 0 : (stretched ? 2 : 1))
+float hedgeFrac = na(smaV) ? 0.0 : (regime == 0 ? (useBrake ? 1.0 - brakeX : 0.0) : (regime == 2 ? stretchHdg / 100.0 : hedgePct / 100.0))
+int   prevReg   = nz(regime[1])
+float prevFrac  = nz(hedgeFrac[1])
+
+// Hedge size last acted on by the volatility brake (v2 alert logic).
+var float actedFrac = 0.0
+bool regimeChg = barstate.isconfirmed and regime != prevReg
+bool bandChg   = useBrake and barstate.isconfirmed and regime == 0 and prevReg == 0 and math.abs(hedgeFrac - actedFrac) > bandPct / 100.0
+if regimeChg or bandChg
+    actedFrac := hedgeFrac
+
+// Next-close trigger levels
+float sumPrev    = math.sum(close, smaLen - 1)
+float unhedgeLv  = sumPrev / (smaLen - 1)
+float stretchNxt = (1.0 - stretchPct / 100.0) * sumPrev / (smaLen - (1.0 - stretchPct / 100.0))
+
+// ---- State helpers ---------------------------------------------------------
+f_pct(float x) =>
+    str.tostring(math.round(x * 100.0)) + "%"
+
+f_stateText(int reg, float hf) =>
+    reg == 1 ? "HEDGE " + f_pct(hf) : (reg == 2 ? "STRETCH " + f_pct(hf) : (hf > 0.0 ? "VOL BRAKE " + f_pct(hf) : "UNHEDGED 0%"))
+
+f_stateColor(int reg, float hf) =>
+    reg == 1 ? cDown : (reg == 2 or hf > 0.0 ? cWarn : cUp)
+
+f_dist(float lvl) =>
+    na(lvl) or na(close) or close <= 0.0 ? "" : " (" + str.tostring((lvl / close - 1.0) * 100.0, "+0.0;-0.0") + "%)"
+
+f_price(float lvl) =>
+    na(lvl) ? "n/a" : str.tostring(lvl, "#,##0")
+
+color stateCol = na(smaV) ? cNeutral : f_stateColor(regime, hedgeFrac)
+
+// ---- Plots -----------------------------------------------------------------
+plot(smaV, "SMA", color=isDaily ? stateCol : cNeutral, linewidth=2)
+pStretch = plot(useStretch ? stretchLv : na, "Stretch band", color=color.new(cWarn, 10), linewidth=1)
+pSmaRef  = plot(useStretch and showFill ? smaV : na, "SMA (fill anchor)", display=display.none, editable=false)
+fill(pSmaRef, pStretch, color=useStretch and showFill and isDaily ? color.new(cWarn, 90) : na, title="Stretch zone shading")
+
+bgcolor(not showBg or not isDaily ? na : regime == 1 ? color.new(cDown, 91) : (regime == 2 ? color.new(cWarn, 89) : (hedgeFrac > 0.0 ? color.new(cWarn, 94) : na)), title="Hedge state background")
+
+plot(hedgeFrac * 100.0, "Hedge % (target)", display=display.data_window)
+plot(rv * 100.0, "Realized volatility %", display=display.data_window)
+plot(posBtc * hedgeFrac, "Short size (BTC)", display=display.data_window)
+
+// ---- Regime change labels --------------------------------------------------
+bool labelChg = showLabels and isDaily and barstate.isconfirmed and not na(smaV) and (regime != prevReg or bandChg)
+if labelChg
+    bool   isFull  = regime == 1
+    color  lc      = f_stateColor(regime, hedgeFrac)
+    string lt      = regime == 1 ? f_pct(hedgeFrac) : (regime == 2 ? f_pct(hedgeFrac) : (hedgeFrac > 0.0 ? "VB " + f_pct(hedgeFrac) : "0%"))
+    string fullTxt = regime != prevReg ? f_stateText(regime, hedgeFrac) : "VOL BRAKE " + f_pct(hedgeFrac)
+    label.new(bar_index, isFull ? high : low, lt, xloc=xloc.bar_index, yloc=isFull ? yloc.abovebar : yloc.belowbar, color=color.new(lc, 12), style=isFull ? label.style_label_down : label.style_label_up, textcolor=color.white, size=size.tiny, tooltip=fullTxt + " | Close " + f_price(close) + " | SMA " + f_price(smaV))
+
+// ---- Right-edge next-close trigger lines -----------------------------------
+var line  lnAbove   = na
+var line  lnStretch = na
+var label lbAbove   = na
+var label lbStretch = na
+
+if barstate.islast
+    line.delete(lnAbove)
+    line.delete(lnStretch)
+    label.delete(lbAbove)
+    label.delete(lbStretch)
+    lnAbove   := na
+    lnStretch := na
+    lbAbove   := na
+    lbStretch := na
+    if showNext and isDaily and not na(unhedgeLv)
+        int x1 = bar_index
+        int x2 = bar_index + math.min(nextOffset, 3)
+        color cAbove = regime == 0 ? cMuted : cUp
+        string aboveShort = (regime == 0 ? "Hedge ≤ " : "Unhedge > ") + f_price(unhedgeLv)
+        lnAbove := line.new(x1, unhedgeLv, x2, unhedgeLv, xloc=xloc.bar_index, extend=extend.none, color=cAbove, style=line.style_dashed, width=2)
+        lbAbove := label.new(x2, unhedgeLv, aboveShort, xloc=xloc.bar_index, yloc=yloc.price, color=color.new(cPanel, 10), style=label.style_label_left, textcolor=cAbove, size=size.tiny, tooltip="Next close above SMA: " + f_price(unhedgeLv) + f_dist(unhedgeLv))
+        if useStretch and not na(stretchNxt)
+            lnStretch := line.new(x1, stretchNxt, x2, stretchNxt, xloc=xloc.bar_index, extend=extend.none, color=cWarn, style=line.style_dashed, width=2)
+            lbStretch := label.new(x2, stretchNxt, "Stretch < " + f_price(stretchNxt), xloc=xloc.bar_index, yloc=yloc.price, color=color.new(cPanel, 10), style=label.style_label_left, textcolor=cWarn, size=size.tiny, tooltip="Next close " + f_pct(stretchHdg / 100.0) + " stretch zone: " + f_price(stretchNxt) + f_dist(stretchNxt))
+
+// ---- Simulation: arithmetic spot leg + short hedge leg ----------------------
+// Spot: 1 unit of capital buys BTC at the close of the first daily bar on/after the start date and is held.
+// Short: sized so that net exposure = (1 - hedge) * equity, marked to market close to close, cost per side on traded notional.
+// Resized on a hedge/regime change, or when the short drifts more than the band away from target (same as the strategy scripts).
+// Not modelled: perpetual funding, profit sweep into spot. Daily chart only.
+var float spotQty   = na
+var float cashLeg   = 0.0
+var float shortQty  = 0.0
+var float prevClose = na
+var float peakSpot  = na
+var float peakHed   = na
+var float mddSpot   = 0.0
+var float mddHed    = 0.0
+
+bool inSim = isDaily and time >= startTime
+if inSim and na(spotQty) and close > 0.0
+    spotQty := 1.0 / close
+
+if inSim and not na(spotQty)
+    if not na(prevClose)
+        cashLeg += -shortQty * (close - prevClose)
+    float spotVal = spotQty * close
+    float combEq  = spotVal + cashLeg
+    float tgtNot  = hedgeFrac > 0.0 and combEq > 0.0 ? math.max(0.0, spotVal - (1.0 - hedgeFrac) * combEq) : 0.0
+    float tgtQty  = close > 0.0 ? tgtNot / close : 0.0
+    float drift   = combEq > 0.0 ? math.abs(tgtQty - shortQty) * close / combEq : 0.0
+    bool  changed = useBrake ? regime != prevReg : hedgeFrac != prevFrac
+    if changed or drift > bandPct / 100.0
+        cashLeg  -= math.abs(tgtQty - shortQty) * close * costPct / 100.0
+        shortQty := tgtQty
+        combEq   := spotVal + cashLeg
+    prevClose := close
+    peakSpot  := na(peakSpot) ? spotVal : math.max(peakSpot, spotVal)
+    peakHed   := na(peakHed) ? combEq : math.max(peakHed, combEq)
+    if peakSpot > 0.0
+        mddSpot := math.min(mddSpot, spotVal / peakSpot - 1.0)
+    if peakHed > 0.0
+        mddHed := math.min(mddHed, combEq / peakHed - 1.0)
+
+float simSpot = na(spotQty) ? na : spotQty * close
+float simHed  = na(spotQty) ? na : simSpot + cashLeg
+
+plot(showStats ? simSpot : na, "Simulated spot equity", display=display.data_window)
+plot(showStats ? simHed : na, "Simulated hedged equity", display=display.data_window)
+
+// ---- Info panel ------------------------------------------------------------
+// One table per position: table.new() gets a constant position, and only the selected one is filled.
+var table hudTR = table.new(position.top_right, 2, 10, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudTL = table.new(position.top_left, 2, 10, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudBR = table.new(position.bottom_right, 2, 10, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudBL = table.new(position.bottom_left, 2, 10, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudMR = table.new(position.middle_right, 2, 10, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+table hud = hudPosIn == "Top left" ? hudTL : hudPosIn == "Bottom right" ? hudBR : hudPosIn == "Bottom left" ? hudBL : hudPosIn == "Middle right" ? hudMR : hudTR
+
+f_cell(table t, int col, int row, string txt, color tc, color bg, string halign) =>
+    table.cell(t, col, row, txt, text_color=tc, bgcolor=bg, text_halign=halign, text_size=size.small)
+
+if barstate.islast
+    table.clear(hud, 0, 0, 1, 9)
+    if showHud
+        int r = 0
+        f_cell(hud, 0, r, "BTC Regime Hedge", cText, cPanelAlt, text.align_left)
+        if not isDaily
+            f_cell(hud, 1, r, "● 1D ONLY", cWarn, cPanelAlt, text.align_right)
+        else if na(smaV)
+            f_cell(hud, 1, r, "● WARMING UP", cMuted, cPanelAlt, text.align_right)
+        else
+            f_cell(hud, 1, r, "● " + f_stateText(regime, hedgeFrac), color.white, stateCol, text.align_right)
+        r += 1
+
+        if not isDaily
+            table.cell(hud, 0, r, "⚠ Switch to 1D chart for daily-close signals", text_color=color.white, bgcolor=cWarn, text_halign=text.align_center, text_size=size.small)
+            table.merge_cells(hud, 0, r, 1, r)
+            r += 1
+        else
+            f_cell(hud, 0, r, "Short for " + str.tostring(posBtc) + " BTC", cMuted, cPanel, text.align_left)
+            f_cell(hud, 1, r, str.tostring(posBtc * hedgeFrac, "0.####") + " BTC", cText, cPanel, text.align_right)
+            r += 1
+
+            string aboveLbl = regime == 0 ? "Next close: hedge if ≤" : "Next close: above SMA if >"
+            f_cell(hud, 0, r, aboveLbl, cMuted, cPanel, text.align_left)
+            f_cell(hud, 1, r, f_price(unhedgeLv) + f_dist(unhedgeLv), cText, cPanel, text.align_right)
+            r += 1
+
+            f_cell(hud, 0, r, "Next close: " + f_pct(stretchHdg / 100.0) + " stretch if <", cMuted, cPanel, text.align_left)
+            f_cell(hud, 1, r, useStretch ? f_price(stretchNxt) + f_dist(stretchNxt) : "Off", cText, cPanel, text.align_right)
+            r += 1
+
+            if useBrake
+                f_cell(hud, 0, r, "RV" + str.tostring(volLen) + " / brake exposure", cMuted, cPanel, text.align_left)
+                f_cell(hud, 1, r, (na(rv) ? "n/a" : str.tostring(rv * 100.0, "#0")) + "% / " + f_pct(brakeX), cText, cPanel, text.align_right)
+                r += 1
+
+            if showStats
+                bool haveSim = not na(simSpot) and not na(simHed) and simSpot > 0.0
+                f_cell(hud, 0, r, "Max drawdown: spot / hedged", cMuted, cPanel, text.align_left)
+                f_cell(hud, 1, r, haveSim ? str.tostring(mddSpot * 100.0, "#0.0") + "% / " + str.tostring(mddHed * 100.0, "#0.0") + "%" : "n/a", cText, cPanel, text.align_right)
+                r += 1
+                f_cell(hud, 0, r, "Return: spot / hedged", cMuted, cPanel, text.align_left)
+                f_cell(hud, 1, r, haveSim ? str.tostring(simSpot, "#0.00") + "x / " + str.tostring(simHed, "#0.00") + "x" : "n/a", cText, cPanel, text.align_right)
+                r += 1
+                string simNote = "Simulated since " + str.tostring(year(startTime, "UTC")) + "-" + str.tostring(month(startTime, "UTC"), "00") + "-" + str.tostring(dayofmonth(startTime, "UTC"), "00") + ", excl. funding"
+                table.cell(hud, 0, r, simNote, text_color=cMuted, bgcolor=cPanelAlt, text_halign=text.align_center, text_size=size.tiny)
+                table.merge_cells(hud, 0, r, 1, r)
+
+// ---- Alerts (confirmed daily bars only) ------------------------------------
+bool gate = isDaily and barstate.isconfirmed and not na(smaV)
+
+bool aHedge100 = gate and regime == 1 and prevReg != 1
+bool aStretch  = gate and regime == 2 and prevReg != 2
+bool aAbove    = gate and regime == 0 and prevReg != 0
+bool aBrake    = gate and bandChg
+bool aAny      = gate and (regime != prevReg or bandChg)
+
+alertcondition(aHedge100, "Hedge 100%", "BTC daily close at/below the SMA: hedge state is the full hedge. See the panel for size and next-close levels.")
+alertcondition(aStretch, "Stretch 50%", "BTC daily close in the stretch zone far below the SMA: hedge state is the stretch size. See the panel.")
+alertcondition(aAbove, "Unhedge / Above SMA", "BTC daily close above the SMA: hedge state is unhedged, or the volatility-brake size if the brake is enabled. See the panel.")
+alertcondition(aBrake, "Vol-Brake Adjust", "Volatility brake: the target hedge above the SMA moved by more than the rebalance band. See the panel.")
+alertcondition(aAny, "Any Regime/Action Change", "BTC hedge: the regime or the volatility-brake target changed at this daily close. See the panel.")

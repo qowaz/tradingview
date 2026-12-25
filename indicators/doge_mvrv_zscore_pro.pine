@@ -1,0 +1,192 @@
+// This Pine Script™ code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © qowazzz
+
+//@version=6
+indicator("DOGE MVRV Z-Score", shorttitle="DOGE MVRV-Z", max_labels_count=500)
+
+// ============================================================================
+// Polished edition of "DOGE MVRV Z-Score" (Pine v5 original).
+//
+// Core math is unchanged from the original:
+//   mv     = COINMETRICS:DOGE_MARKETCAPFF   (daily close)
+//   rv     = COINMETRICS:DOGE_MARKETCAPREAL (daily close)
+//   raw Z  = (mv - rv) / stdev(mv, 365*2)
+//   score  = rescale(raw Z, -3.47 .. 12.9 -> 0 .. 100)
+//   overheated when score >= OB Level (default 70)
+//
+// Non-repainting data:
+//   Every request.security() call uses barmerge.lookahead_off.
+//   On chart timeframes below 1D (where 1D is a higher timeframe) the request uses
+//   close[barstate.isrealtime ? 1 : 0], so only confirmed daily values are returned
+//   on realtime bars, exactly as on historical bars.
+//   On 1D and higher chart timeframes the request is unchanged from the original;
+//   values there only settle when the chart bar closes, and every signal label and
+//   alertcondition() is gated on barstate.isconfirmed.
+//   The extra "accumulation" level and percentile are visual/context only.
+// Analysis tool only. Not investment advice.
+// ============================================================================
+
+// ---- Inputs ----------------------------------------------------------------
+string GRP_CALC  = "Calculation"
+string GRP_ZONES = "Zones / Thresholds"
+string GRP_VIS   = "Visual Style"
+
+int   stdevLen = input.int(730, "Stdev length (daily values)", minval=2, group=GRP_CALC, tooltip="Original: 365*2 = 730. Standard deviation of the circulating market cap.")
+float rsFromLo = input.float(-3.47, "Rescale: raw Z at score 0", step=0.01, group=GRP_CALC, tooltip="Original fixed value: -3.47.")
+float rsFromHi = input.float(12.9, "Rescale: raw Z at score 100", step=0.01, group=GRP_CALC, tooltip="Original fixed value: 12.9.")
+int   pctLen   = input.int(730, "Percentile lookback (bars)", minval=10, group=GRP_CALC, tooltip="Lookback for the percentile rank shown in the panel. Context only.")
+
+int ob_level  = input.int(70, "OB Level", minval=1, maxval=100, step=1, group=GRP_ZONES, tooltip="Original input. Score at/above this level = overheated / distribution zone.")
+int accLevel  = input.int(30, "Accumulation level", minval=0, maxval=99, step=1, group=GRP_ZONES, tooltip="New visual level. Score at/below this level = deep value / accumulation zone. Does not change the score.")
+
+string theme      = input.string("Dark", "Color theme", options=["Dark", "Light"], group=GRP_VIS)
+string hudPosIn   = input.string("Top right", "Panel position", options=["Top right", "Top left", "Bottom right", "Bottom left", "Middle right"], group=GRP_VIS)
+bool   showHud    = input.bool(true, "Show info panel", group=GRP_VIS)
+bool   showFill   = input.bool(true, "Gradient fill toward the zone thresholds", group=GRP_VIS)
+bool   showLabels = input.bool(true, "Show zone change labels (confirmed bars)", group=GRP_VIS)
+bool   showPriceBg = input.bool(true, "Highlight overheated zone on the price chart", group=GRP_VIS, tooltip="Original behavior: red background on the main chart while the score is at/above the OB Level.")
+bool   showPaneBg = input.bool(true, "Subtle background tint in this pane by zone", group=GRP_VIS)
+
+// ---- Palette (matches the BTC Regime & Drawdown Hedge suite) ---------------
+bool  isDark    = theme == "Dark"
+color cPanel    = isDark ? #0F172A : #FFFFFF
+color cPanelAlt = isDark ? #1E293B : #F1F5F9
+color cBorder   = isDark ? #334155 : #CBD5E1
+color cText     = isDark ? #E2E8F0 : #0F172A
+color cMuted    = isDark ? #94A3B8 : #475569
+color cUp       = isDark ? #10B981 : #059669
+color cDown     = isDark ? #EF4444 : #DC2626
+color cWarn     = isDark ? #F59E0B : #D97706
+color cNeutral  = isDark ? #64748B : #94A3B8
+
+// ---- Non-repainting daily data ---------------------------------------------
+bool htfDaily = timeframe.in_seconds() < timeframe.in_seconds("D")
+
+float mvSame = request.security("COINMETRICS:DOGE_MARKETCAPFF", "D", close, lookahead=barmerge.lookahead_off)
+float mvConf = request.security("COINMETRICS:DOGE_MARKETCAPFF", "D", close[barstate.isrealtime ? 1 : 0], lookahead=barmerge.lookahead_off)
+float rvSame = request.security("COINMETRICS:DOGE_MARKETCAPREAL", "D", close, lookahead=barmerge.lookahead_off)
+float rvConf = request.security("COINMETRICS:DOGE_MARKETCAPREAL", "D", close[barstate.isrealtime ? 1 : 0], lookahead=barmerge.lookahead_off)
+
+float mv = htfDaily ? mvConf : mvSame
+float rv = htfDaily ? rvConf : rvSame
+
+// ---- Core math (identical to the original) ---------------------------------
+rescale(float value, float fromMin, float fromMax, float toMin, float toMax) =>
+    (value - fromMin) / (fromMax - fromMin) * (toMax - toMin) + toMin
+
+float mean   = ta.stdev(mv, stdevLen)
+float rawZ   = (mv - rv) / mean
+float zscore = rescale(rawZ, rsFromLo, rsFromHi, 0, 100)
+
+// ---- Zones -----------------------------------------------------------------
+// 1 = accumulation (deep value), 0 = neutral, 2 = overheated
+int zone = na(zscore) ? -1 : zscore >= ob_level ? 2 : zscore <= accLevel ? 1 : 0
+int prevZone = nz(zone[1], -1)
+
+f_zoneText(int z) =>
+    z == 2 ? "OVERHEATED" : z == 1 ? "UNDERVALUED" : z == 0 ? "NEUTRAL" : "WARMING UP"
+
+f_zoneColor(int z) =>
+    z == 2 ? cDown : z == 1 ? cUp : z == 0 ? cNeutral : cMuted
+
+color zoneCol = f_zoneColor(zone)
+float pctRank = ta.percentrank(zscore, pctLen)
+
+// ---- Plots -----------------------------------------------------------------
+pScore = plot(zscore, "MVRV Z-Score (rescaled)", color=zoneCol, linewidth=2)
+hline(ob_level, "OB Level", color=color.new(cDown, 20), linestyle=hline.style_dashed)
+hline(accLevel, "Accumulation level", color=color.new(cUp, 20), linestyle=hline.style_dashed)
+hline(50, "Mid", color=color.new(cNeutral, 70), linestyle=hline.style_dotted)
+
+// Hidden plot anchors for the gradient fills (plot-to-plot fill).
+pOBanchor  = plot(ob_level, "OB anchor", display=display.none, editable=false)
+pAccAnchor = plot(accLevel, "Accumulation anchor", display=display.none, editable=false)
+fill(pScore, pOBanchor, ob_level, math.max(ob_level - 30, accLevel), showFill ? color.new(cDown, 55) : na, showFill ? color.new(cDown, 100) : na, title="Overheated gradient")
+fill(pScore, pAccAnchor, math.min(accLevel + 30, ob_level), accLevel, showFill ? color.new(cUp, 100) : na, showFill ? color.new(cUp, 55) : na, title="Accumulation gradient")
+
+bgcolor(showPriceBg and zscore >= ob_level ? color.new(cDown, 80) : na, title="Overheated highlight (price chart)", force_overlay=true)
+bgcolor(not showPaneBg ? na : zone == 2 ? color.new(cDown, 92) : zone == 1 ? color.new(cUp, 92) : na, title="Zone tint (pane)")
+
+plot(rawZ, "Raw MVRV Z-Score", display=display.data_window)
+plot(pctRank, "Percentile rank", display=display.data_window)
+plot(mv, "Circulating market cap", display=display.data_window)
+plot(rv, "Realized market cap", display=display.data_window)
+
+// ---- Zone change labels (confirmed bars only) ------------------------------
+bool zoneChg = showLabels and barstate.isconfirmed and (zone == 1 or zone == 2) and prevZone >= 0 and zone != prevZone
+if zoneChg
+    string lt = zone == 2 ? "OVERHEATED" : "VALUE"
+    label.new(bar_index, zscore, lt, xloc=xloc.bar_index, yloc=yloc.price, color=color.new(zoneCol, 12), style=zone == 2 ? label.style_label_down : label.style_label_up, textcolor=color.white, size=size.tiny, tooltip=(zone == 2 ? "Entered Overheated Zone" : "Entered Value Zone") + " | Score " + str.tostring(zscore, "#0.0") + " | raw Z " + str.tostring(rawZ, "#0.00"))
+
+// ---- Info panel ------------------------------------------------------------
+var table hudTR = table.new(position.top_right, 2, 9, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudTL = table.new(position.top_left, 2, 9, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudBR = table.new(position.bottom_right, 2, 9, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudBL = table.new(position.bottom_left, 2, 9, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudMR = table.new(position.middle_right, 2, 9, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+table hud = hudPosIn == "Top left" ? hudTL : hudPosIn == "Bottom right" ? hudBR : hudPosIn == "Bottom left" ? hudBL : hudPosIn == "Middle right" ? hudMR : hudTR
+
+f_cell(table t, int col, int row, string txt, color tc, color bg, string halign) =>
+    table.cell(t, col, row, txt, text_color=tc, bgcolor=bg, text_halign=halign, text_size=size.tiny)
+
+f_num(float x, string fmt) =>
+    na(x) ? "n/a" : str.tostring(x, fmt)
+
+f_vol(float x) =>
+    na(x) ? "n/a" : str.tostring(x, format.volume)
+
+if barstate.islast
+    table.clear(hud, 0, 0, 1, 8)
+    if showHud
+        int r = 0
+        f_cell(hud, 0, r, "DOGE MVRV Z-Score", cText, cPanelAlt, text.align_left)
+        f_cell(hud, 1, r, "● " + f_zoneText(zone), zone < 0 ? cMuted : color.white, zone < 0 ? cPanelAlt : zoneCol, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Score (0-100 scale)", cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, f_num(zscore, "#0.00"), zoneCol, cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Raw Z-Score", cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, f_num(rawZ, "#0.00"), cText, cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Percentile (" + str.tostring(pctLen) + " bars)", cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, na(pctRank) ? "n/a" : str.tostring(pctRank, "#0") + "%", cText, cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Change vs. previous bar", cMuted, cPanel, text.align_left)
+        float chg = zscore - zscore[1]
+        f_cell(hud, 1, r, na(chg) ? "n/a" : (chg > 0 ? "+" : "") + str.tostring(chg, "#0.00"), na(chg) ? cMuted : chg > 0 ? cDown : chg < 0 ? cUp : cText, cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Distance to OB " + str.tostring(ob_level), cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, na(zscore) ? "n/a" : str.tostring(ob_level - zscore, "+#0.0;-#0.0"), cText, cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Distance to accumulation " + str.tostring(accLevel), cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, na(zscore) ? "n/a" : str.tostring(zscore - accLevel, "+#0.0;-#0.0"), cText, cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Market cap / realized", cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, f_vol(mv) + " / " + f_vol(rv), cText, cPanel, text.align_right)
+        r += 1
+
+        string note = (htfDaily ? "Confirmed 1D on-chain data" : "Daily on-chain data") + (barstate.isconfirmed ? "" : " · bar not closed") + " · no repaint"
+        table.cell(hud, 0, r, note, text_color=cMuted, bgcolor=cPanelAlt, text_halign=text.align_center, text_size=size.tiny)
+        table.merge_cells(hud, 0, r, 1, r)
+
+// ---- Alerts (confirmed bars only) ------------------------------------------
+bool gate = barstate.isconfirmed and zone >= 0 and prevZone >= 0
+
+bool aOver   = gate and zone == 2 and prevZone != 2
+bool aCool   = gate and prevZone == 2 and zone != 2
+bool aValue  = gate and zone == 1 and prevZone != 1
+bool aLeaveV = gate and prevZone == 1 and zone != 1
+bool aAny    = gate and zone != prevZone
+
+alertcondition(aOver, "Entered Overheated Zone", "DOGE MVRV Z-Score closed at/above the OB Level (overheated zone). Confirmed bar.")
+alertcondition(aCool, "Left Overheated Zone", "DOGE MVRV Z-Score closed back below the OB Level. Confirmed bar.")
+alertcondition(aValue, "Entered Accumulation Zone", "DOGE MVRV Z-Score closed at/below the accumulation level. Confirmed bar.")
+alertcondition(aLeaveV, "Left Accumulation Zone", "DOGE MVRV Z-Score closed back above the accumulation level. Confirmed bar.")
+alertcondition(aAny, "Any Zone Change", "DOGE MVRV Z-Score changed valuation zone on a confirmed bar.")

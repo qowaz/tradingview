@@ -1,0 +1,227 @@
+// This Pine Script™ code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © qowazzz
+
+//@version=6
+indicator("USDT: Market cap change", shorttitle="Stablecoin MCap Δ", format=format.volume, max_labels_count=500)
+
+// ============================================================================
+// Polished edition of "USDT: Market cap change" (Pine v6 original).
+//
+// Core math is unchanged from the original:
+//   total  = sum of the selected daily market caps
+//            GLASSNODE:USDT_MARKETCAP, GLASSNODE:USDC_MARKETCAP, GLASSNODE:DAI_MARKETCAP
+//   daily  = total - total[1]
+//   period = total - total[Length]
+//   MA     = SMA / EMA / HMA / WMA / RMA of the period change
+//
+// Non-repainting data:
+//   Every request.security() call uses barmerge.lookahead_off.
+//   On chart timeframes below 1D (where 1D is a higher timeframe) each request uses
+//   close[barstate.isrealtime ? 1 : 0], so only confirmed daily values are returned
+//   on realtime bars, exactly as on historical bars.
+//   On 1D and higher chart timeframes the requests are unchanged from the original;
+//   values there only settle when the chart bar closes, and every signal label and
+//   alertcondition() is gated on barstate.isconfirmed.
+// Analysis tool only. Not investment advice.
+// ============================================================================
+
+// ---- Inputs ----------------------------------------------------------------
+string GRP_CALC  = "Calculation"
+string GRP_MA    = "Moving Average"
+string GRP_ZONES = "Zones / Thresholds"
+string GRP_VIS   = "Visual Style"
+
+bool usdt = input.bool(true, "USDT", group=GRP_CALC)
+bool usdc = input.bool(false, "USDC", group=GRP_CALC)
+bool dai  = input.bool(false, "DAI", group=GRP_CALC)
+int  mcap_len = input.int(60, "Length (days)", minval=1, group=GRP_CALC, tooltip="Lookback for the period change: total market cap minus its value this many bars ago.")
+
+bool   show_ma  = input.bool(true, "Show MA", group=GRP_MA)
+string ma_type  = input.string("SMA", "MA Type", options=["SMA", "EMA", "HMA", "WMA", "RMA"], group=GRP_MA)
+int    ma_length = input.int(30, "MA length", minval=1, group=GRP_MA)
+
+int pctLen = input.int(365, "Percentile lookback (bars)", minval=10, group=GRP_ZONES, tooltip="Lookback for the percentile rank of the period change shown in the panel. Context only.")
+
+string theme       = input.string("Dark", "Color theme", options=["Dark", "Light"], group=GRP_VIS)
+string hudPosIn    = input.string("Top right", "Panel position", options=["Top right", "Top left", "Bottom right", "Bottom left", "Middle right"], group=GRP_VIS)
+bool   showHud     = input.bool(true, "Show info panel", group=GRP_VIS)
+bool   showDaily   = input.bool(true, "Show daily change columns", group=GRP_VIS)
+bool   showFill    = input.bool(true, "Fill between zero and the period change", group=GRP_VIS)
+bool   showLabels  = input.bool(true, "Show inflow / outflow labels (confirmed bars)", group=GRP_VIS)
+bool   showBg      = input.bool(true, "Subtle background tint by flow regime", group=GRP_VIS)
+bool   showParts   = input.bool(false, "Show USDT / USDC / DAI breakdown in panel", group=GRP_VIS)
+
+// ---- Palette (matches the BTC Regime & Drawdown Hedge suite) ---------------
+bool  isDark    = theme == "Dark"
+color cPanel    = isDark ? #0F172A : #FFFFFF
+color cPanelAlt = isDark ? #1E293B : #F1F5F9
+color cBorder   = isDark ? #334155 : #CBD5E1
+color cText     = isDark ? #E2E8F0 : #0F172A
+color cMuted    = isDark ? #94A3B8 : #475569
+color cUp       = isDark ? #10B981 : #059669
+color cDown     = isDark ? #EF4444 : #DC2626
+color cWarn     = isDark ? #F59E0B : #D97706
+color cNeutral  = isDark ? #64748B : #94A3B8
+
+// ---- Non-repainting daily data ---------------------------------------------
+bool htfDaily = timeframe.in_seconds() < timeframe.in_seconds("D")
+
+float usdtSame = request.security("GLASSNODE:USDT_MARKETCAP", "D", close, lookahead=barmerge.lookahead_off)
+float usdtConf = request.security("GLASSNODE:USDT_MARKETCAP", "D", close[barstate.isrealtime ? 1 : 0], lookahead=barmerge.lookahead_off)
+float usdcSame = request.security("GLASSNODE:USDC_MARKETCAP", "D", close, lookahead=barmerge.lookahead_off)
+float usdcConf = request.security("GLASSNODE:USDC_MARKETCAP", "D", close[barstate.isrealtime ? 1 : 0], lookahead=barmerge.lookahead_off)
+float daiSame  = request.security("GLASSNODE:DAI_MARKETCAP", "D", close, lookahead=barmerge.lookahead_off)
+float daiConf  = request.security("GLASSNODE:DAI_MARKETCAP", "D", close[barstate.isrealtime ? 1 : 0], lookahead=barmerge.lookahead_off)
+
+float usdt_mcap = htfDaily ? usdtConf : usdtSame
+float usdc_mcap = htfDaily ? usdcConf : usdcSame
+float dai_mcap  = htfDaily ? daiConf : daiSame
+
+// ---- Core math (identical to the original) ---------------------------------
+float total_mcap = 0.0
+total_mcap := usdt ? total_mcap + usdt_mcap : total_mcap
+total_mcap := usdc ? total_mcap + usdc_mcap : total_mcap
+total_mcap := dai ? total_mcap + dai_mcap : total_mcap
+
+float daily_change  = total_mcap - total_mcap[1]
+float custom_change = total_mcap - total_mcap[mcap_len]
+
+calcMA(simple string _type, simple int _length, float _src) =>
+    switch _type
+        "EMA" => ta.ema(_src, _length)
+        "SMA" => ta.sma(_src, _length)
+        "WMA" => ta.wma(_src, _length)
+        "HMA" => ta.hma(_src, _length)
+        "RMA" => ta.rma(_src, _length)
+        => na
+
+float ma = calcMA(ma_type, ma_length, custom_change)
+
+// ---- Regime ----------------------------------------------------------------
+// 1 = inflow (period change > 0), -1 = outflow (period change < 0), 0 = flat
+int regime = na(custom_change) ? 2 : custom_change > 0 ? 1 : custom_change < 0 ? -1 : 0
+int prevReg = nz(regime[1], 2)
+
+f_regText(int g) =>
+    g == 1 ? "INFLOW" : g == -1 ? "OUTFLOW" : g == 0 ? "FLAT" : "NO DATA"
+
+f_regColor(int g) =>
+    g == 1 ? cUp : g == -1 ? cDown : cNeutral
+
+color regCol = f_regColor(regime)
+float pctRank = ta.percentrank(custom_change, pctLen)
+float periodPct = total_mcap[mcap_len] != 0 ? custom_change / total_mcap[mcap_len] * 100.0 : na
+
+// ---- Plots -----------------------------------------------------------------
+p0 = plot(0, "Zero", color=color.new(cNeutral, 30), linewidth=1)
+plot(showDaily ? daily_change : na, title="Daily change", style=plot.style_columns, color=daily_change >= 0 ? color.new(cUp, 45) : color.new(cDown, 45))
+p2 = plot(custom_change, "Period change", color=regCol, linewidth=2)
+fill(p0, p2, color=showFill ? (custom_change >= 0 ? color.new(cUp, 82) : color.new(cDown, 82)) : na, title="Period change fill")
+plot(show_ma ? ma : na, "MA", color=cWarn, linewidth=2)
+
+plot(total_mcap, "Total market cap (selected)", display=display.data_window)
+plot(pctRank, "Percentile rank", display=display.data_window)
+
+bgcolor(not showBg or regime == 2 ? na : regime == 1 ? color.new(cUp, 94) : regime == -1 ? color.new(cDown, 94) : na, title="Flow regime tint")
+
+// ---- Regime labels (confirmed bars only) -----------------------------------
+bool regChg = showLabels and barstate.isconfirmed and (regime == 1 or regime == -1) and prevReg != 2 and regime != prevReg
+if regChg
+    label.new(bar_index, custom_change, regime == 1 ? "INFLOW" : "OUTFLOW", xloc=xloc.bar_index, yloc=yloc.price, color=color.new(regCol, 10), style=regime == 1 ? label.style_label_down : label.style_label_up, textcolor=color.white, size=size.tiny, tooltip=str.tostring(mcap_len) + "-bar change " + str.tostring(custom_change, format.volume))
+
+// ---- Info panel ------------------------------------------------------------
+var table hudTR = table.new(position.top_right, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudTL = table.new(position.top_left, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudBR = table.new(position.bottom_right, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudBL = table.new(position.bottom_left, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+var table hudMR = table.new(position.middle_right, 2, 12, bgcolor=cPanel, border_color=cBorder, border_width=1, frame_color=cBorder, frame_width=1)
+table hud = hudPosIn == "Top left" ? hudTL : hudPosIn == "Bottom right" ? hudBR : hudPosIn == "Bottom left" ? hudBL : hudPosIn == "Middle right" ? hudMR : hudTR
+
+f_cell(table t, int col, int row, string txt, color tc, color bg, string halign) =>
+    table.cell(t, col, row, txt, text_color=tc, bgcolor=bg, text_halign=halign, text_size=size.tiny)
+
+f_vol(float x) =>
+    na(x) ? "n/a" : (x > 0 ? "+" : "") + str.tostring(x, format.volume)
+
+f_col(float x) =>
+    na(x) ? cMuted : x > 0 ? cUp : x < 0 ? cDown : cText
+
+if barstate.islast
+    table.clear(hud, 0, 0, 1, 11)
+    if showHud
+        int r = 0
+        string sel = (usdt ? "USDT" : "") + (usdc ? (usdt ? " + " : "") + "USDC" : "") + (dai ? (usdt or usdc ? " + " : "") + "DAI" : "")
+        f_cell(hud, 0, r, "Stablecoin MCap Δ", cText, cPanelAlt, text.align_left)
+        f_cell(hud, 1, r, "● " + f_regText(regime), regime == 2 ? cMuted : color.white, regime == 2 ? cPanelAlt : regCol, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Selected", cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, sel == "" ? "none" : sel, cText, cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, str.tostring(mcap_len) + "-bar change", cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, f_vol(custom_change) + (na(periodPct) ? "" : "  (" + str.tostring(periodPct, "+#0.00;-#0.00") + "%)"), f_col(custom_change), cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Daily change", cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, f_vol(daily_change), f_col(daily_change), cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, ma_type + " " + str.tostring(ma_length) + " of period change", cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, show_ma ? f_vol(ma) : "Off", show_ma ? cWarn : cMuted, cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Period change vs. MA", cMuted, cPanel, text.align_left)
+        float vsMa = custom_change - ma
+        f_cell(hud, 1, r, na(vsMa) ? "n/a" : vsMa >= 0 ? "Above MA" : "Below MA", na(vsMa) ? cMuted : vsMa >= 0 ? cUp : cDown, cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Percentile (" + str.tostring(pctLen) + " bars)", cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, na(pctRank) ? "n/a" : str.tostring(pctRank, "#0") + "%", cText, cPanel, text.align_right)
+        r += 1
+
+        f_cell(hud, 0, r, "Total market cap (selected)", cMuted, cPanel, text.align_left)
+        f_cell(hud, 1, r, na(total_mcap) ? "n/a" : str.tostring(total_mcap, format.volume), cText, cPanel, text.align_right)
+        r += 1
+
+        if showParts
+            float dU = usdt_mcap - usdt_mcap[mcap_len]
+            float dC = usdc_mcap - usdc_mcap[mcap_len]
+            float dD = dai_mcap - dai_mcap[mcap_len]
+            f_cell(hud, 0, r, "USDT " + str.tostring(mcap_len) + "-bar Δ" + (usdt ? "" : " (off)"), usdt ? cMuted : cNeutral, cPanel, text.align_left)
+            f_cell(hud, 1, r, f_vol(dU), usdt ? f_col(dU) : cNeutral, cPanel, text.align_right)
+            r += 1
+            f_cell(hud, 0, r, "USDC " + str.tostring(mcap_len) + "-bar Δ" + (usdc ? "" : " (off)"), usdc ? cMuted : cNeutral, cPanel, text.align_left)
+            f_cell(hud, 1, r, f_vol(dC), usdc ? f_col(dC) : cNeutral, cPanel, text.align_right)
+            r += 1
+            f_cell(hud, 0, r, "DAI " + str.tostring(mcap_len) + "-bar Δ" + (dai ? "" : " (off)"), dai ? cMuted : cNeutral, cPanel, text.align_left)
+            f_cell(hud, 1, r, f_vol(dD), dai ? f_col(dD) : cNeutral, cPanel, text.align_right)
+            r += 1
+
+        string note = (htfDaily ? "Confirmed 1D stablecoin data" : "Daily stablecoin data") + (barstate.isconfirmed ? "" : " · bar not closed") + " · no repaint"
+        table.cell(hud, 0, r, note, text_color=cMuted, bgcolor=cPanelAlt, text_halign=text.align_center, text_size=size.tiny)
+        table.merge_cells(hud, 0, r, 1, r)
+
+// ---- Alerts (confirmed bars only) ------------------------------------------
+bool gate = barstate.isconfirmed and not na(custom_change)
+
+bool xIn    = ta.crossover(custom_change, 0.0)
+bool xOut   = ta.crossunder(custom_change, 0.0)
+bool xMaUp  = ta.crossover(custom_change, ma)
+bool xMaDn  = ta.crossunder(custom_change, ma)
+bool xDayUp = ta.crossover(daily_change, 0.0)
+bool xDayDn = ta.crossunder(daily_change, 0.0)
+
+bool aIn    = gate and xIn
+bool aOut   = gate and xOut
+bool aMaUp  = gate and show_ma and xMaUp
+bool aMaDn  = gate and show_ma and xMaDn
+bool aDayUp = gate and xDayUp
+bool aDayDn = gate and xDayDn
+
+alertcondition(aIn, "Period Change Crossed Into Inflow", "Stablecoin market cap period change crossed above zero on a confirmed bar.")
+alertcondition(aOut, "Period Change Crossed Into Outflow", "Stablecoin market cap period change crossed below zero on a confirmed bar.")
+alertcondition(aMaUp, "Period Change Crossed Above MA", "Stablecoin market cap period change crossed above its moving average on a confirmed bar.")
+alertcondition(aMaDn, "Period Change Crossed Below MA", "Stablecoin market cap period change crossed below its moving average on a confirmed bar.")
+alertcondition(aDayUp, "Daily Change Turned Positive", "Stablecoin market cap daily change crossed above zero on a confirmed bar.")
+alertcondition(aDayDn, "Daily Change Turned Negative", "Stablecoin market cap daily change crossed below zero on a confirmed bar.")

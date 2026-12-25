@@ -1,0 +1,159 @@
+# TradingView Publish Pack
+
+**Macro Credit & Volatility Regime Engine**  
+File: `indicators/macro_credit_vol_regime_pro.pine`  
+Short title: `Macro Regime`
+
+This pack is the source text for the first TradingView publication of the indicator. Keep the publication description free of external links, ads, and promotional language.
+
+---
+
+## Script Title
+
+Macro Credit & Volatility Regime Engine
+
+## Short Summary
+
+Lower-pane 0–100 risk-on regime score from four macro pillars: high-yield credit, VIX term structure, real rates and the 2s10s curve, and defensive rotation plus the chart asset’s own trend. Maps to Risk-On / Defensive / Risk-Off with hysteresis, confirmation bars, and a live drawdown-shield comparison on the chart symbol.
+
+---
+
+## Full TradingView Publication Description
+
+Macro Credit & Volatility Regime Engine is a lower-pane regime tool for daily (and weekly) equity and ETF charts. It compresses four independent macro-market pillars into one 0–100 Risk-On Regime Score, then classifies that score into three exposure states. The score is a reading of current conditions, not a forecast and not an order ticket.
+
+The engine is built for charts such as SPX, SPY, QQQ, VT, and other broad equity indices. The fourth pillar uses the chart symbol’s own volatility-adjusted trend, so the same macro backdrop can read differently on a strong tape than on a weak one.
+
+### Four pillars
+
+Each pillar is scaled so that 100 is the most risk-on reading and 0 is the most stressed reading. Default weights are 35 / 25 / 20 / 20. If you change the weights, the script renormalizes them so they still sum to 100%. A missing pillar is dropped and the remaining weights are renormalized for that bar.
+
+1. Credit stress (35%)  
+   US high-yield option-adjusted spread, level and 20-day change, from the published FRED high-yield OAS series. Because that series can print with a lag, the pillar also reads live credit appetite from the high-yield ETF versus the 7–10 year Treasury ETF. If the OAS series is not yet available, the credit pillar falls back to that market ratio alone.
+
+2. Volatility term structure (25%)  
+   VIX divided by VIX 3-month. Contango below 0.92 is treated as calm, 0.92 to 1.00 as flattening / caution, and 1.00 or higher as backwardation and acute hedging stress. A smaller share of the pillar also reflects the VIX level versus its own recent history.
+
+3. Real rates and curve pressure (20%)  
+   20-day momentum in the 10-year TIPS real yield, plus the 10-year minus 2-year Treasury slope and the 20-day change in that slope. Rising real yields and a flattening or inverted curve pull the pillar lower.
+
+4. Defensive rotation and asset trend (20%)  
+   20-day relative momentum of consumer discretionary versus consumer staples, blended with the chart symbol’s volatility-adjusted 20-day return and its position versus a 50-day average.
+
+Most level and momentum inputs are converted with a rolling percentile rank (default 252 daily bars) so the score adapts as the historical range of each series changes. The VIX term-structure map uses the fixed 0.92 / 1.00 breakpoints above. The curve-level map is a simple linear scale around a flat 2s10s slope.
+
+### Regime states
+
+Default thresholds:
+
+- Risk-On: score at or above 60. Suggested equity exposure 100%.
+- Defensive: score from 35 up to 60. Suggested equity exposure 50%.
+- Risk-Off: score below 35. Suggested equity exposure 0%.
+
+Two filters reduce threshold chatter. A hysteresis band (default 3 points) requires the score to clear a threshold before a new state is even considered. Confirmation bars (default 2) require that candidate state to persist on consecutive confirmed bars before the regime actually changes. Both filters are inputs.
+
+State-change labels (RISK-ON, DEFENSIVE, RISK-OFF) print only on confirmed bars, and only when the regime actually changes.
+
+### Drawdown shield
+
+On confirmed daily or weekly bars of the chart symbol, the panel compares:
+
+- Buy-and-hold maximum drawdown
+- Regime-filtered maximum drawdown, using the prior bar’s suggested exposure (100% / 50% / 0%)
+- Total return of both paths
+- Share of bars spent in each regime
+
+The filtered path holds cash at a 0% yield when exposure is reduced. No financing, tax, or transaction-cost model is applied. Figures are computed from the loaded chart history after the metrics start date; nothing is hardcoded. The comparison is a historical illustration of how the regime filter would have scaled exposure on that symbol, not a performance claim.
+
+### Data notes
+
+Default feeds, all replaceable in the inputs:
+
+- US high-yield OAS
+- High-yield credit ETF and 7–10 year Treasury ETF
+- VIX and VIX 3-month
+- 10-year TIPS real yield
+- US 10-year and 2-year yields
+- Consumer discretionary and consumer staples sector ETFs
+
+FRED series publish on their own calendar and can lag the live tape by a session or more. The HYG / IEF cross-check is there so a stale OAS print does not freeze the credit pillar. Early bars, before a FRED series exists, resolve to empty values and are skipped. The script does not stop with a runtime error when a feed is missing.
+
+Every external request uses non-repainting daily data. On timeframes below daily, realtime bars use the last confirmed daily value. Regime changes, labels, and alerts wait for a confirmed bar.
+
+Designed for the daily chart. Weekly charts are supported: pillar features stay on daily data, and the drawdown shield uses confirmed weekly closes. Other timeframes keep the pane visible and show a warning banner instead of stopping the script. Regime labels and alerts stay off until the chart is daily or weekly.
+
+### How to read the pane
+
+The line is the composite score. Dashed lines mark the Risk-On and Risk-Off thresholds. Optional bands and a light background tint follow the active regime. The panel shows the current regime, the score, each pillar’s live reading and status, suggested equity exposure, and the drawdown-shield comparison.
+
+Alerts are available for Risk-On, Defensive, Risk-Off, VIX backwardation, and credit-pillar stress. All alerts require a confirmed daily or weekly bar.
+
+### Limits
+
+This is an analytical overlay. It does not place orders. Credit, volatility, and rates can stay stressed or calm for longer than a rules-based filter expects. Percentile ranks depend on the lookback you choose. Drawdown-shield results change with the chart symbol, the loaded history, and the metrics start date. Past regime behavior is not a guide to future results.
+
+Analysis and education only. Not financial, investment, or tax advice.
+
+---
+
+## Recommended Flagship Chart Setup
+
+Use this layout for the publication screenshot.
+
+| Item | Setting |
+| --- | --- |
+| Symbol | `SP:SPX` (S&P 500 cash index). `AMEX:SPY` is an acceptable substitute if the cash index is unavailable. |
+| Timeframe | 1D |
+| Date range | About 2018-01-01 through the latest confirmed daily bar, so 2020 and 2022 both appear on the pane. |
+| Chart type | Candles |
+| Theme | Dark chart, indicator Color theme = Dark |
+| Indicator pane | Lower pane, roughly 35–40% of the window height so the 0–100 score, both threshold lines, and the panel are readable. |
+| Panel | Default top-right, Show info panel on |
+| Bands / tint / labels | On |
+| Weights and thresholds | Defaults (35 / 25 / 20 / 20, Risk-On 60, Risk-Off 35, hysteresis 3, confirmation 2) |
+| Metrics start | Default 2008-01-01, or the first bar where the composite is available |
+
+Screenshot checklist:
+
+- Price chart visible above the pane, with at least one Risk-Off episode in view.
+- Composite score, both dashed thresholds, and one or more regime-change labels visible.
+- Panel showing regime, score, all four pillars, suggested exposure, and buy-and-hold vs regime-filtered max drawdown.
+- No other indicators on the chart.
+- No account-identifying drawings or watchlist panels in the crop.
+
+Optional second shot: same symbol on 1W, to show the weekly note in the panel footer.
+
+---
+
+## Release Notes
+
+**v1.0 — first publication**
+
+- First non-crypto flagship in this suite: macro credit, volatility term structure, real rates / curve, and defensive rotation.
+- Composite 0–100 Risk-On Regime Score with configurable, auto-normalized pillar weights.
+- Ten default external feeds, all replaceable from the inputs.
+- Risk-On / Defensive / Risk-Off classification with hysteresis and confirmation bars.
+- Suggested equity exposure 100% / 50% / 0%.
+- Live buy-and-hold vs regime-filtered max drawdown, return, and regime time-share on the chart symbol.
+- Dark / Light Pro-HUD, configurable panel position, entry-only confirmed-bar labels.
+- Alerts: Risk-On, Defensive, Risk-Off, VIX Backwardation, Credit Stress.
+- Non-repainting daily requests, confirmed-bar signals, and a warning banner on unsupported timeframes.
+
+---
+
+## Pre-Publish Checklist
+
+- [ ] Paste `indicators/macro_credit_vol_regime_pro.pine` into the Pine Editor and confirm it compiles on Pine Script v6 with no errors and no warnings.
+- [ ] Add the script to `SP:SPX`, 1D, Dark theme. Confirm the pane, threshold lines, and panel render.
+- [ ] Confirm the panel shows all four pillars, suggested exposure, and both max-drawdown figures after the score has warmed up.
+- [ ] Switch to 1W and confirm the weekly footer note and that the script still runs.
+- [ ] Switch to 60 or 15 and confirm the warning banner appears and the script does not stop.
+- [ ] Confirm labels appear only on confirmed regime changes, not on every bar inside a regime.
+- [ ] Create each of the five alert conditions on a daily chart and confirm they are selectable.
+- [ ] Toggle Light theme and confirm panel contrast.
+- [ ] Change one pillar weight and confirm the score still prints (weights renormalize).
+- [ ] Publication title matches this pack.
+- [ ] Publication description is the Full TradingView Publication Description above, with no links, ads, or promotional lines.
+- [ ] Screenshot follows the flagship chart setup.
+- [ ] Visibility, category, and tags stay factual (macro, regime, credit, volatility, risk). No performance promises.
+- [ ] After publication, add the live script URL to the repository README table.

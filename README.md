@@ -11,6 +11,7 @@ Open-source, **non-repainting Pine Script v6** indicators built for systematic m
 | **BTC Regime & Drawdown Hedge (SMA + Stretch)** | `indicators/btc_hedge_public_indicator.pine` | Daily regime filter (50D SMA), +20% stretch trim, and optional realized-volatility brake (`100%` / `50%` / `0%` net exposure states) | [View Script](https://www.tradingview.com/script/mYyxm04t-BTC-Regime-Drawdown-Hedge-SMA-Stretch/) |
 | **DOGE MVRV Z-Score** | `indicators/doge_mvrv_zscore_pro.pine` | Long-term on-chain valuation oscillator comparing free-float market cap vs. realized cap (`COINMETRICS`) with dynamic value & overheated zones | [View Script](https://www.tradingview.com/script/q6YeWqQx-DOGE-MVRV-Z-Score/) |
 | **USDT: Market Cap Change** | `indicators/usdt_mcap_change_pro.pine` | Stablecoin liquidity flow tracker (`USDT`, `USDC`, `DAI` via `GLASSNODE`) showing rolling net issuance/redemption momentum | [View Script](https://www.tradingview.com/script/8jrtaBtj-USDT-Market-cap-change/) |
+| **Macro Credit & Volatility Regime Engine** | `indicators/macro_credit_vol_regime_pro.pine` | Daily/weekly 0–100 risk-on regime score from HY credit, VIX term structure, real rates/curve, and defensive rotation, with Risk-On / Defensive / Risk-Off exposure states and a live drawdown-shield comparison | Publish pack: `docs/macro_credit_vol_regime_pro_publish.md` |
 
 ## Design Standards
 - **Strict Non-Repainting:** All higher-timeframe and external series requests use `barmerge.lookahead_off`, intraday live-bar guards, and `barstate.isconfirmed` for signals and alerts.

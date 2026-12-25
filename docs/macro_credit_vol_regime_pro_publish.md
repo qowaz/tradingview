@@ -4,81 +4,85 @@
 File: `indicators/macro_credit_vol_regime_pro.pine`  
 Short title: `Macro Regime`
 
-This pack is the source text for the first TradingView publication of the indicator. Keep the publication description free of external links, ads, and promotional language.
+Copy the fenced description block only. Paste that text into TradingView’s description field. Leave the surrounding headings, chart setup, release notes, and checklist out of the paste.
 
 ---
 
-## Script Title
+## Publish Fields
 
-Macro Credit & Volatility Regime Engine
-
-## Short Summary
-
-Lower-pane 0–100 risk-on regime score from four macro pillars: high-yield credit, VIX term structure, real rates and the 2s10s curve, and defensive rotation plus the chart asset’s own trend. Maps to Risk-On / Defensive / Risk-Off with EMA smoothing, hysteresis, confirmation bars, and a live drawdown-shield comparison on the chart symbol.
+| Field | Value |
+| --- | --- |
+| **Title** | Macro Credit & Volatility Regime Engine |
+| **Visibility** | Open-source |
+| **Categories** | Fundamental Analysis, Volatility, Oscillators |
+| **Tags** | `macro`, `regime`, `credit-spreads`, `vix`, `volatility`, `drawdown`, `risk-on`, `risk-off`, `spx`, `etf` |
 
 ---
 
-## Full TradingView Publication Description
+## TradingView Publication Description
 
-Macro Credit & Volatility Regime Engine is a lower-pane regime tool for daily (and weekly) equity and ETF charts. It compresses four independent macro-market pillars into one 0–100 Risk-On Regime Score, then classifies that score into three exposure states. The score is a reading of current conditions, not a forecast and not an order ticket.
+Click Copy on the block below, then paste into the TradingView description box. Headings use TradingView bold tags so they render after paste.
+
+```text
+Macro Credit & Volatility Regime Engine is a lower-pane regime tool for daily and weekly equity and ETF charts. It compresses four independent macro-market pillars into one 0–100 Risk-On Regime Score, then classifies that score into three exposure states. The score is a reading of current conditions. It is not a forecast and not an order ticket.
 
 The engine is built for charts such as SPX, SPY, QQQ, VT, and other broad equity indices. The fourth pillar uses the chart symbol’s own volatility-adjusted trend, so the same macro backdrop can read differently on a strong tape than on a weak one.
 
-### Four pillars
+█ [b]FOUR PILLARS[/b]
 
 Each pillar is scaled so that 100 is the most risk-on reading and 0 is the most stressed reading. Default weights are 35 / 25 / 20 / 20. If you change the weights, the script renormalizes them so they still sum to 100%. A missing pillar is dropped and the remaining weights are renormalized for that bar.
 
-1. Credit stress (35%)  
-   US high-yield option-adjusted spread, level and 20-day change, from the published FRED high-yield OAS series. Because that series can print with a lag, the pillar also reads live credit appetite from the high-yield ETF versus the 7–10 year Treasury ETF. If the OAS series is not yet available, the credit pillar falls back to that market ratio alone.
+[b]1. Credit stress (35%)[/b]
+US high-yield option-adjusted spread, level and 20-day change, from the published FRED high-yield OAS series. Because that series can print with a lag, the pillar also reads live credit appetite from the high-yield ETF versus the 7–10 year Treasury ETF. If the OAS series is not yet available, the credit pillar falls back to that market ratio alone.
 
-2. Volatility term structure (25%)  
-   VIX divided by VIX 3-month. Contango below 0.92 is treated as calm, 0.92 to 1.00 as flattening / caution, and 1.00 or higher as backwardation and acute hedging stress. A smaller share of the pillar also reflects the VIX level versus its own recent history.
+[b]2. Volatility term structure (25%)[/b]
+VIX divided by VIX 3-month. Contango below 0.92 is treated as calm, 0.92 to 1.00 as flattening / caution, and 1.00 or higher as backwardation and acute hedging stress. A smaller share of the pillar also reflects the VIX level versus its own recent history.
 
-3. Real rates and curve pressure (20%)  
-   20-day momentum in the 10-year TIPS real yield, plus the 10-year minus 2-year Treasury slope and the 20-day change in that slope. Rising real yields and a flattening or inverted curve pull the pillar lower.
+[b]3. Real rates and curve pressure (20%)[/b]
+20-day momentum in the 10-year TIPS real yield, plus the 10-year minus 2-year Treasury slope and the 20-day change in that slope. Rising real yields and a flattening or inverted curve pull the pillar lower.
 
-4. Defensive rotation and asset trend (20%)  
-   20-day relative momentum of consumer discretionary versus consumer staples, blended with the chart symbol’s volatility-adjusted 20-day return and its position versus a 50-day average.
+[b]4. Defensive rotation and asset trend (20%)[/b]
+20-day relative momentum of consumer discretionary versus consumer staples, blended with the chart symbol’s volatility-adjusted 20-day return and its position versus a 50-day average.
 
 Most level and momentum inputs are converted with a rolling percentile rank (default 252 daily bars) so the score adapts as the historical range of each series changes. The VIX term-structure map uses the fixed 0.92 / 1.00 breakpoints above. The curve-level map is a simple linear scale around a flat 2s10s slope.
 
 The blended composite is then passed through a light EMA (default length 5). Regime classification, labels, and the panel score use that smoothed series. The raw composite remains available in the data window.
 
-### Regime states
+█ [b]REGIME STATES[/b]
 
 Default thresholds:
 
-- Risk-On: enter when the smoothed score is at or above 60. Stay Risk-On until the score closes below 52. Suggested equity exposure 100%.
-- Defensive: the band between the Risk-On exit and the Risk-Off threshold. Suggested equity exposure 50%.
-- Risk-Off: score below 35. Leave Risk-Off only after the score clears 35 by the Risk-Off hysteresis band (default 3 points). Suggested equity exposure 0%.
+• Risk-On: enter when the smoothed score is at or above 60. Stay Risk-On until the score closes below 52. Suggested equity exposure 100%.
+• Defensive: the band between the Risk-On exit and the Risk-Off threshold. Suggested equity exposure 50%.
+• Risk-Off: score below 35. Leave Risk-Off only after the score clears 35 by the Risk-Off hysteresis band (default 3 points). Suggested equity exposure 0%.
 
 Confirmation bars (default 2) require a candidate state to persist on consecutive confirmed bars before the regime actually changes. The enter / exit levels, Risk-Off threshold, hysteresis band, EMA length, and confirmation count are inputs.
 
-When a transition is waiting on confirmation, the panel header shows the current regime plus the pending state and count, for example `DEFENSIVE · → ON 1/2`.
+When a transition is waiting on confirmation, the panel header shows the current regime plus the pending state and count, for example DEFENSIVE · → ON 1/2.
 
-State-change pills use compact labels (`ON`, `DEF`, `OFF`) and print only on confirmed regime changes. A minimum spacing input (default 12 bars) keeps consecutive pills from overlapping. Every confirmed change still prints a small marker, even when the pill is skipped for spacing.
+State-change pills use compact labels (ON, DEF, OFF) and print only on confirmed regime changes. A minimum spacing input (default 12 bars) keeps consecutive pills from overlapping. Every confirmed change still prints a small marker, even when the pill is skipped for spacing.
 
-### Drawdown shield
+█ [b]DRAWDOWN SHIELD[/b]
 
 On confirmed daily or weekly bars of the chart symbol, the panel compares:
 
-- Buy-and-hold maximum drawdown
-- Regime-filtered maximum drawdown, using the prior bar’s suggested exposure (100% / 50% / 0%)
-- Total return of both paths
-- Share of bars spent in each regime
+• Buy-and-hold maximum drawdown
+• Regime-filtered maximum drawdown, using the prior bar’s suggested exposure (100% / 50% / 0%)
+• Total return of both paths
+• Share of bars spent in each regime
 
 The filtered path holds cash at a 0% yield when exposure is reduced. No financing, tax, or transaction-cost model is applied. Figures are computed from the loaded chart history after the metrics start date; nothing is hardcoded. The comparison is a historical illustration of how the regime filter would have scaled exposure on that symbol, not a performance claim.
 
-### Data notes
+█ [b]DATA NOTES[/b]
 
 Default feeds, all replaceable in the inputs:
 
-- US high-yield OAS
-- High-yield credit ETF and 7–10 year Treasury ETF
-- VIX and VIX 3-month
-- 10-year TIPS real yield
-- US 10-year and 2-year yields
-- Consumer discretionary and consumer staples sector ETFs
+• US high-yield OAS
+• High-yield credit ETF and 7–10 year Treasury ETF
+• VIX and VIX 3-month
+• 10-year TIPS real yield
+• US 10-year and 2-year yields
+• Consumer discretionary and consumer staples sector ETFs
 
 FRED series publish on their own calendar and can lag the live tape by a session or more. The HYG / IEF cross-check is there so a stale OAS print does not freeze the credit pillar. Early bars, before a FRED series exists, resolve to empty values and are skipped. The script does not stop with a runtime error when a feed is missing.
 
@@ -86,17 +90,18 @@ Every external request uses non-repainting daily data. On timeframes below daily
 
 Designed for the daily chart. Weekly charts are supported: pillar features stay on daily data, and the drawdown shield uses confirmed weekly closes. Other timeframes keep the pane visible and show a warning banner instead of stopping the script. Regime labels and alerts stay off until the chart is daily or weekly.
 
-### How to read the pane
+█ [b]HOW TO READ THE PANE[/b]
 
 The line is the smoothed composite score. Dashed lines mark the Risk-On enter level and the Risk-Off threshold. A dotted line marks the Risk-On exit level. Optional bands and a light background tint follow the active regime. The panel defaults to the bottom-right corner in Compact mode: regime, score, four pillars, suggested exposure, and one combined line for max drawdown, return, and time spent in each state. Full mode restores the separate drawdown-shield rows. Panel position and HUD mode are inputs.
 
 Alerts are available for Risk-On, Defensive, Risk-Off, VIX backwardation, and credit-pillar stress. All alerts require a confirmed daily or weekly bar.
 
-### Limits
+█ [b]LIMITS[/b]
 
 This is an analytical overlay. It does not place orders. Credit, volatility, and rates can stay stressed or calm for longer than a rules-based filter expects. Percentile ranks depend on the lookback you choose. Drawdown-shield results change with the chart symbol, the loaded history, and the metrics start date. Past regime behavior is not a guide to future results.
 
 Analysis and education only. Not financial, investment, or tax advice.
+```
 
 ---
 
@@ -158,8 +163,8 @@ Optional second shot: same symbol on 1W, to show the weekly note in the panel fo
 - [ ] Create each of the five alert conditions on a daily chart and confirm they are selectable.
 - [ ] Toggle Light theme and confirm panel contrast.
 - [ ] Change one pillar weight and confirm the score still prints (weights renormalize).
-- [ ] Publication title matches this pack.
-- [ ] Publication description is the Full TradingView Publication Description above, with no links, ads, or promotional lines.
+- [ ] Publication title matches the Publish Fields table.
+- [ ] Publication description is the fenced TradingView Publication Description block, with no links, ads, or promotional lines.
 - [ ] Screenshot follows the flagship chart setup.
-- [ ] Visibility, category, and tags stay factual (macro, regime, credit, volatility, risk). No performance promises.
+- [ ] Visibility, categories, and tags match the Publish Fields table. No performance promises.
 - [ ] After publication, add the live script URL to the repository README table.
